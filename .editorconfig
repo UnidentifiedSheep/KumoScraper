@@ -1,0 +1,306 @@
+root = true
+
+[*.cs]
+
+# =========================================================
+# General
+# =========================================================
+
+charset = utf-8
+end_of_line = lf
+insert_final_newline = true
+trim_trailing_whitespace = true
+
+indent_style = tab
+indent_size = 4
+tab_width = 4
+
+max_line_length = 110
+
+# =========================================================
+# Usings
+# =========================================================
+
+csharp_using_directive_placement = outside_namespace:suggestion
+dotnet_sort_system_directives_first = true
+dotnet_separate_import_directive_groups = false
+
+# =========================================================
+# Namespace
+# =========================================================
+
+csharp_style_namespace_declarations = file_scoped:suggestion
+
+# =========================================================
+# var
+# =========================================================
+
+csharp_style_var_for_built_in_types = true:suggestion
+csharp_style_var_when_type_is_apparent = true:suggestion
+csharp_style_var_elsewhere = true:suggestion
+
+resharper_csharp_for_built_in_types = use_var
+resharper_csharp_for_simple_types = use_var
+resharper_csharp_for_other_types = use_var
+
+# =========================================================
+# Braces
+# =========================================================
+
+csharp_prefer_braces = when_multiline:suggestion
+
+resharper_csharp_braces_for_ifelse = not_required
+resharper_csharp_braces_for_for = not_required
+resharper_csharp_braces_for_foreach = not_required
+resharper_csharp_braces_for_while = not_required
+resharper_csharp_braces_for_fixed = not_required
+
+resharper_csharp_keep_existing_embedded_block_arrangement = true
+
+csharp_new_line_before_open_brace = all
+csharp_new_line_before_else = true
+csharp_new_line_before_catch = true
+csharp_new_line_before_finally = true
+
+csharp_preserve_single_line_blocks = true
+csharp_preserve_single_line_statements = true
+
+# =========================================================
+# Indentation
+# =========================================================
+
+csharp_indent_block_contents = true
+csharp_indent_braces = false
+csharp_indent_case_contents = true
+csharp_indent_case_contents_when_block = true
+csharp_indent_switch_labels = true
+csharp_indent_labels = one_less_than_current
+
+resharper_csharp_alignment_tab_fill_style = use_tabs_only
+resharper_csharp_use_continuous_indent_inside_parens = false
+resharper_csharp_use_continuous_indent_inside_initializer_braces = false
+
+# =========================================================
+# Wrapping
+# =========================================================
+
+resharper_csharp_wrap_arguments_style = chop_if_long
+resharper_csharp_wrap_parameters_style = chop_if_long
+resharper_csharp_wrap_array_initializer_style = chop_if_long
+resharper_csharp_wrap_object_and_collection_initializer_style = chop_if_long
+resharper_csharp_wrap_extends_list_style = chop_if_long
+resharper_csharp_wrap_chained_method_calls = chop_if_long
+resharper_csharp_wrap_list_pattern = chop_if_long
+
+resharper_csharp_wrap_after_invocation_lpar = true
+resharper_csharp_wrap_before_invocation_rpar = false
+
+resharper_csharp_wrap_after_declaration_lpar = true
+resharper_csharp_wrap_before_declaration_rpar = false
+
+resharper_csharp_wrap_before_first_method_call = false
+resharper_csharp_wrap_after_dot_in_method_calls = false
+resharper_csharp_wrap_after_property_in_chained_method_calls = true
+
+resharper_csharp_wrap_before_binary_opsign = false
+resharper_csharp_wrap_before_binary_pattern_op = false
+resharper_csharp_wrap_before_comma = false
+resharper_csharp_wrap_before_eq = false
+
+resharper_csharp_wrap_ternary_expr_style = chop_if_long
+
+# =========================================================
+# Collection expressions / list patterns
+# =========================================================
+
+resharper_csharp_keep_existing_list_patterns_arrangement = true
+resharper_csharp_place_simple_list_pattern_on_single_line = true
+resharper_csharp_max_array_initializer_elements_on_line = 4
+
+# =========================================================
+# Alignment
+# =========================================================
+
+resharper_csharp_place_simple_embedded_statement_on_same_line = false
+resharper_csharp_place_simple_embedded_block_on_same_line = false
+resharper_csharp_align_multiline_argument = false
+resharper_csharp_align_multiline_parameter = false
+
+resharper_csharp_align_multiline_calls_chain = false
+resharper_csharp_outdent_dots = false
+
+resharper_csharp_align_multiline_array_and_object_initializer = false
+resharper_csharp_align_multiline_binary_expressions_chain = false
+
+resharper_csharp_align_multiline_extends_list = false
+resharper_csharp_align_multiline_for_stmt = false
+resharper_csharp_align_multiple_declaration = false
+
+resharper_csharp_align_linq_query = false
+
+# =========================================================
+# Spaces
+# =========================================================
+
+csharp_space_after_cast = false
+
+csharp_space_after_comma = true
+csharp_space_before_comma = false
+
+csharp_space_after_dot = false
+csharp_space_before_dot = false
+
+csharp_space_around_binary_operators = before_and_after
+
+csharp_space_between_method_call_parameter_list_parentheses = false
+csharp_space_between_method_declaration_parameter_list_parentheses = false
+
+csharp_space_between_parentheses = false
+csharp_space_between_square_brackets = false
+csharp_space_before_open_square_brackets = false
+
+resharper_csharp_space_after_typecast_parentheses = false
+resharper_csharp_space_around_multiplicative_op = true
+resharper_csharp_space_before_sizeof_parentheses = false
+resharper_csharp_space_before_typeof_parentheses = false
+
+# =========================================================
+# Object / collection initializers
+# =========================================================
+
+dotnet_style_object_initializer = true:suggestion
+dotnet_style_collection_initializer = true:suggestion
+dotnet_style_prefer_collection_expression = when_types_exactly_match:suggestion
+
+resharper_csharp_keep_existing_initializer_arrangement = true
+
+csharp_new_line_before_members_in_object_initializers = true
+csharp_new_line_before_members_in_anonymous_types = true
+
+# =========================================================
+# Expression-bodied members
+# =========================================================
+
+csharp_style_expression_bodied_methods = true:suggestion
+csharp_style_expression_bodied_constructors = when_on_single_line:suggestion
+csharp_style_expression_bodied_operators = when_on_single_line:suggestion
+csharp_style_expression_bodied_properties = true:suggestion
+csharp_style_expression_bodied_indexers = true:suggestion
+csharp_style_expression_bodied_accessors = true:suggestion
+csharp_style_expression_bodied_lambdas = true:suggestion
+csharp_style_expression_bodied_local_functions = when_on_single_line:suggestion
+
+# Keep short methods on one line; move the arrow with a multiline body.
+resharper_csharp_keep_existing_expr_member_arrangement = false
+resharper_csharp_place_expr_method_on_single_line = if_owner_is_single_line
+resharper_csharp_wrap_before_arrow_with_expressions = true
+
+# =========================================================
+# Modern C#
+# =========================================================
+
+csharp_style_prefer_primary_constructors = true:suggestion
+csharp_style_prefer_switch_expression = true:suggestion
+csharp_style_pattern_matching_over_is_with_cast_check = true:suggestion
+csharp_style_pattern_matching_over_as_with_null_check = true:suggestion
+csharp_style_prefer_not_pattern = true:suggestion
+csharp_style_prefer_extended_property_pattern = true:suggestion
+csharp_style_prefer_simple_using_statement = true:suggestion
+csharp_style_implicit_object_creation_when_type_is_apparent = true:suggestion
+
+dotnet_style_prefer_auto_properties = true:suggestion
+dotnet_style_readonly_field = true:suggestion
+dotnet_style_null_propagation = true:suggestion
+dotnet_style_coalesce_expression = true:suggestion
+dotnet_style_prefer_simplified_boolean_expressions = true:suggestion
+dotnet_style_prefer_compound_assignment = true:suggestion
+dotnet_style_prefer_simplified_interpolation = true:suggestion
+
+# =========================================================
+# Conditional expressions
+# =========================================================
+
+dotnet_style_prefer_conditional_expression_over_assignment = false:suggestion
+dotnet_style_prefer_conditional_expression_over_return = false:suggestion
+
+# =========================================================
+# Qualification
+# =========================================================
+
+dotnet_style_qualification_for_field = false:suggestion
+dotnet_style_qualification_for_property = false:suggestion
+dotnet_style_qualification_for_method = false:suggestion
+dotnet_style_qualification_for_event = false:suggestion
+
+# =========================================================
+# Accessibility
+# =========================================================
+
+dotnet_style_require_accessibility_modifiers = for_non_interface_members:suggestion
+
+# =========================================================
+# Misc
+# =========================================================
+
+csharp_style_prefer_tuple_swap = true:suggestion
+csharp_style_prefer_local_over_anonymous_function = true:suggestion
+dotnet_style_prefer_is_null_check_over_reference_equality_method = true:suggestion
+
+csharp_new_line_between_query_expression_clauses = true
+
+# Preserve deliberate wrapping in LINQ, fluent APIs and method signatures.
+# keep_existing_arrangement and keep_existing_linebreaks are aliases of this option.
+resharper_csharp_keep_user_linebreaks = true
+resharper_csharp_keep_existing_invocation_parens_arrangement = true
+
+resharper_csharp_special_else_if_treatment = true
+
+# =========================================================
+# Naming
+# =========================================================
+
+dotnet_naming_rule.private_fields.severity = suggestion
+dotnet_naming_rule.private_fields.symbols = private_fields
+dotnet_naming_rule.private_fields.style = underscore_camel_case
+
+dotnet_naming_symbols.private_fields.applicable_kinds = field
+dotnet_naming_symbols.private_fields.applicable_accessibilities = private
+
+dotnet_naming_style.underscore_camel_case.required_prefix = _
+dotnet_naming_style.underscore_camel_case.capitalization = camel_case
+
+dotnet_naming_rule.private_static_readonly_fields.severity = suggestion
+dotnet_naming_rule.private_static_readonly_fields.symbols = private_static_readonly_fields
+dotnet_naming_rule.private_static_readonly_fields.style = pascal_case
+
+dotnet_naming_symbols.private_static_readonly_fields.applicable_kinds = field
+dotnet_naming_symbols.private_static_readonly_fields.applicable_accessibilities = private
+dotnet_naming_symbols.private_static_readonly_fields.required_modifiers = static, readonly
+
+dotnet_naming_rule.constants.severity = suggestion
+dotnet_naming_rule.constants.symbols = constants
+dotnet_naming_rule.constants.style = pascal_case
+
+dotnet_naming_symbols.constants.applicable_kinds = field
+dotnet_naming_symbols.constants.required_modifiers = const
+
+dotnet_naming_style.pascal_case.capitalization = pascal_case
+
+dotnet_naming_rule.interfaces.severity = suggestion
+dotnet_naming_rule.interfaces.symbols = interfaces
+dotnet_naming_rule.interfaces.style = interface_name
+
+dotnet_naming_symbols.interfaces.applicable_kinds = interface
+dotnet_naming_style.interface_name.required_prefix = I
+dotnet_naming_style.interface_name.capitalization = pascal_case
+
+dotnet_naming_rule.type_parameters.severity = suggestion
+dotnet_naming_rule.type_parameters.symbols = type_parameters
+dotnet_naming_rule.type_parameters.style = type_parameter_name
+
+dotnet_naming_symbols.type_parameters.applicable_kinds = type_parameter
+dotnet_naming_style.type_parameter_name.required_prefix = T
+dotnet_naming_style.type_parameter_name.capitalization = pascal_case
+
+[*.{g.cs,g.i.cs,generated.cs,Designer.cs}]
+generated_code = true
