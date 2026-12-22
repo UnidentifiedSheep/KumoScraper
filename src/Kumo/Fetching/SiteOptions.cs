@@ -1,11 +1,13 @@
 using System.Net;
 using Kumo.Abstractions.Http;
+using Kumo.Abstractions.Pages;
 
 namespace Kumo.Fetching;
 
 public sealed class SiteOptions
 {
 	private readonly List<Type> _classifiers = [];
+	private readonly List<Request> _start = [];
 
 	public SiteOptions(string name)
 	{
@@ -14,6 +16,11 @@ public sealed class SiteOptions
 	}
 
 	public string Name { get; }
+
+	public IReadOnlyList<Request> StartRequests => _start;
+
+	/// <summary>Replaces the network, e.g. with saved pages in tests.</summary>
+	public Func<HttpMessageHandler>? HttpHandler { get; private set; }
 
 	/// <summary>A request's own headers win.</summary>
 	public IDictionary<string, string> Headers { get; } = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
@@ -51,6 +58,23 @@ public sealed class SiteOptions
 	public IReadOnlyList<Type> Classifiers => _classifiers;
 
 	public TimeSpan LeaseFor => Timeout * 2 + TimeSpan.FromMinutes(1);
+
+	public SiteOptions Start<TPage>(string url) where TPage : Page, new()
+	{
+		var request = Request.Get<TPage>(url);
+		if (!request.Url.IsAbsoluteUri)
+			throw new ArgumentException($"Start URL '{url}' must be absolute.", nameof(url));
+
+		_start.Add(request);
+		return this;
+	}
+
+	public SiteOptions SetHttpHandler(Func<HttpMessageHandler> handler)
+	{
+		ArgumentNullException.ThrowIfNull(handler);
+		HttpHandler = handler;
+		return this;
+	}
 
 	public SiteOptions SetFetcher<TFetcher>() where TFetcher : class, IFetcher
 	{

@@ -1,19 +1,21 @@
 using Kumo.Abstractions.Http;
 using Kumo.Abstractions.Storage;
 using Kumo.Fetching.Verdicts;
+using Kumo.Running;
 using Kumo.Workers;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 
 namespace Kumo.Fetching;
 
-internal sealed partial class SiteFetcher
+internal sealed partial class SiteFetcher : IAsyncDisposable
 {
 	private readonly SiteOptions _site;
 	private readonly IKumoStore _store;
 	private readonly ILogger _logger;
 	private readonly FetchAttempt _attempt;
 	private readonly WorkerPool<QueuedRequest> _pool;
+	private readonly IReadOnlyList<object> _owned;
 
 	public SiteFetcher(
 		SiteOptions site,
@@ -24,13 +26,15 @@ internal sealed partial class SiteFetcher
 		VerdictDispatcher verdicts,
 		IKumoStore store,
 		TimeProvider time,
-		ILogger<SiteFetcher>? logger = null)
+		ILogger<SiteFetcher>? logger = null,
+		IReadOnlyList<object>? owned = null)
 	{
 		ArgumentNullException.ThrowIfNull(site);
 
 		_site = site;
 		_store = store;
 		_logger = logger ?? NullLogger<SiteFetcher>.Instance;
+		_owned = owned ?? [];
 		_attempt = new FetchAttempt(site, fetcher, classifiers, limiter, retries, verdicts, store, time);
 		_pool = new WorkerPool<QueuedRequest>(site.MaxConcurrency, site.PollInterval, time);
 	}
@@ -43,6 +47,15 @@ internal sealed partial class SiteFetcher
 			LogFailure,
 			cancellationToken);
 
+	/// <summary>Until cancelled: within a run more requests may come from navigators at any time.</summary>
+	public Task RunAsync(Guid runId, CancellationToken cancellationToken)
+		=> _pool.RunAsync(
+			(count, token) => LeaseAsync(runId, count, token),
+			(request, token) => _attempt.RunAsync(runId, request, token),
+			_ => Task.FromResult(false),
+			LogFailure,
+			cancellationToken);
+
 	/// <summary>One pass without waiting for more; for tests.</summary>
 	public Task<int> ProcessDueAsync(Guid runId, CancellationToken cancellationToken)
 		=> _pool.RunOnceAsync(
@@ -50,6 +63,9 @@ internal sealed partial class SiteFetcher
 			(request, token) => _attempt.RunAsync(runId, request, token),
 			LogFailure,
 			cancellationToken);
+
+	/// <summary>Disposes what was created for this run (fetcher, classifiers, strategy); shared services stay.</summary>
+	public ValueTask DisposeAsync() => _owned.DisposeAllAsync();
 
 	private Task<IReadOnlyList<QueuedRequest>> LeaseAsync(Guid runId, int count, CancellationToken cancellationToken)
 		=> _store.LeaseAsync(runId, _site.Name, count, _site.LeaseFor, cancellationToken);

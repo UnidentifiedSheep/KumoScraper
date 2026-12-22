@@ -4,5 +4,6 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../Kumo/Kumo.csproj" />
+    <ProjectReference Include="../Storages/Sqlite/Kumo.Storage.Sqlite.csproj" />
   </ItemGroup>
 </Project>

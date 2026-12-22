@@ -1,0 +1,246 @@
+using System.Collections.Concurrent;
+using System.Net;
+using System.Runtime.CompilerServices;
+using Kumo.Abstractions.Processing;
+using Kumo.Abstractions.Serialization;
+using Kumo.Abstractions.Storage;
+using Kumo.Fetching;
+using Kumo.Pages.Html;
+using Kumo.Pipelines;
+using Kumo.Running;
+using Kumo.Storage.EntityFramework;
+using Kumo.Storage.Sqlite;
+using Kumo.Tests.Fetching;
+using Microsoft.Extensions.DependencyInjection;
+using static Kumo.Tests.Fetching.FakeHttp;
+
+namespace Kumo.Tests.Running;
+
+public sealed class KumoRunnerTests
+{
+	private const string Site = "shop";
+
+	private static readonly TimeSpan Poll = TimeSpan.FromMilliseconds(20);
+
+	private static CancellationToken Token => TestContext.Current.CancellationToken;
+
+	[Fact]
+	public async Task Data_flows_from_pages_through_processors_to_the_sink()
+	{
+		var http = new FakeHttp().On("https://shop.test/a", Ok("<h1>hello</h1>"));
+		var sink = new ListSink();
+		await using var provider = await BuildAsync(http, p => p.Site(Site, s => Configure(s, http).Start<TitlePage>("https://shop.test/a"))
+			.Process<TitleProcessor, Title>()
+			.Process<ShoutProcessor, Shout>()
+			.SaveTo(sink));
+
+		var run = await provider.GetRequiredService<IKumoRunner>().RunAsync("test", Token);
+
+		Assert.Equal(RunStatus.Completed, run.Status);
+		Assert.Equal([new Shout("HELLO")], sink.Items);
+	}
+
+	[Fact]
+	public async Task Site_without_steps_completes_and_journals_its_pages()
+	{
+		var http = new FakeHttp().On("https://shop.test/a", Ok("<h1>hello</h1>"));
+		await using var provider = await BuildAsync(http, p => p.Site(Site, s => Configure(s, http).Start<TitlePage>("https://shop.test/a")));
+
+		var run = await provider.GetRequiredService<IKumoRunner>().RunAsync("test", Token);
+
+		var stage = PageJournal.StageOf(provider.GetRequiredService<TypeRegistry>(), Site, typeof(TitlePage));
+		Assert.Equal(RunStatus.Completed, run.Status);
+		Assert.Equal(1, await provider.GetRequiredService<IKumoStore>().LastSeqAsync(run.Id, stage, Token));
+	}
+
+	[Fact]
+	public async Task Broken_entry_is_skipped_and_the_run_completes()
+	{
+		var http = new FakeHttp()
+			.On("https://shop.test/a", Ok("<h1>hello</h1>"))
+			.On("https://shop.test/b", Ok("<h1>bad</h1>"));
+		var sink = new ListSink();
+		await using var provider = await BuildAsync(http, p => p.Site(Site, s => Configure(s, http)
+				.Start<TitlePage>("https://shop.test/a")
+				.Start<TitlePage>("https://shop.test/b"))
+			.Process<TitleProcessor, Title>()
+			.Process<ShoutProcessor, Shout>()
+			.SaveTo(sink));
+
+		var run = await provider.GetRequiredService<IKumoRunner>().RunAsync("test", Token);
+
+		Assert.Equal(RunStatus.Completed, run.Status);
+		Assert.Equal([new Shout("HELLO")], sink.Items);
+	}
+
+	[Fact]
+	public async Task Step_that_cannot_be_created_fails_the_run()
+	{
+		var http = new FakeHttp().On("https://shop.test/a", Ok("<h1>hello</h1>"));
+		await using var provider = await BuildAsync(http, p => p.Site(Site, s => Configure(s, http).Start<TitlePage>("https://shop.test/a"))
+			.Process<NeedsMissingService, Title>());
+
+		await Assert.ThrowsAsync<InvalidOperationException>(() => provider.GetRequiredService<IKumoRunner>().RunAsync("test", Token));
+
+		var run = Assert.Single(await provider.GetRequiredService<IKumoStore>().ListRunsAsync("test", Token));
+		Assert.Equal(RunStatus.Failed, run.Status);
+	}
+
+	[Fact]
+	public async Task Cancelling_cancels_the_run()
+	{
+		var http = new FakeHttp().On("https://shop.test/a", Hangs());
+		await using var provider = await BuildAsync(http, p => p.Site(Site, s => Configure(s, http).Start<TitlePage>("https://shop.test/a")));
+		using var stop = CancellationTokenSource.CreateLinkedTokenSource(Token);
+		stop.CancelAfter(TimeSpan.FromMilliseconds(300));
+
+		await Assert.ThrowsAnyAsync<OperationCanceledException>(() => provider.GetRequiredService<IKumoRunner>().RunAsync("test", stop.Token));
+
+		var run = Assert.Single(await provider.GetRequiredService<IKumoStore>().ListRunsAsync("test", Token));
+		Assert.Equal(RunStatus.Cancelled, run.Status);
+	}
+
+	[Fact]
+	public async Task What_the_runner_created_is_disposed_and_a_given_sink_is_not()
+	{
+		var http = new FakeHttp().On("https://shop.test/a", Ok("<h1>hello</h1>"));
+		var sink = new ListSink();
+		var tracker = new DisposalTracker();
+		await using var provider = await BuildAsync(
+			http,
+			p => p.Site(Site, s => Configure(s, http).Start<TitlePage>("https://shop.test/a"))
+				.Process<DisposableTitleProcessor, Title>()
+				.Process<ShoutProcessor, Shout>()
+				.SaveTo(sink),
+			services => services.AddSingleton(tracker));
+
+		await provider.GetRequiredService<IKumoRunner>().RunAsync("test", Token);
+
+		Assert.Equal(1, tracker.Disposed);
+		Assert.False(sink.IsDisposed);
+	}
+
+	[Fact]
+	public async Task Unknown_pipeline_throws()
+	{
+		await using var provider = await BuildAsync(new FakeHttp(), p => p.Site(Site));
+
+		await Assert.ThrowsAsync<ArgumentException>(() => provider.GetRequiredService<IKumoRunner>().RunAsync("nope", Token));
+	}
+
+	private static SiteOptions Configure(SiteOptions site, FakeHttp http)
+	{
+		site.PollInterval = Poll;
+		return site.SetHttpHandler(() => new Shared(http));
+	}
+
+	private static async Task<ServiceProvider> BuildAsync(
+		FakeHttp http,
+		Action<PipelineBuilder> pipeline,
+		Action<IServiceCollection>? extra = null)
+	{
+		var services = new ServiceCollection()
+			.AddSingleton(new KumoOptions { PollInterval = Poll })
+			.AddSingleton(new DomainRateLimiterOptions { MinDelay = TimeSpan.Zero })
+			.AddKumoSqliteInMemory()
+			.AddKumo(k => k.AddPipeline("test", pipeline));
+		extra?.Invoke(services);
+		var provider = services.BuildServiceProvider();
+
+		await provider.MigrateKumoAsync(Token);
+		return provider;
+	}
+
+	public sealed class TitlePage : HtmlPage
+	{
+		public string Title => Document.RequiredText("h1");
+	}
+
+	public sealed record Title(string Value);
+
+	public sealed record Shout(string Value);
+
+	public sealed class TitleProcessor : IProcessor<TitlePage, Title>
+	{
+		public async IAsyncEnumerable<Title> ProcessAsync(TitlePage input, [EnumeratorCancellation] CancellationToken cancellationToken)
+		{
+			if (input.Title == "bad")
+				throw new InvalidOperationException("a bug in the processor");
+
+			yield return new Title(input.Title);
+			await Task.CompletedTask;
+		}
+	}
+
+	public sealed class ShoutProcessor : IProcessor<Title, Shout>
+	{
+		public async IAsyncEnumerable<Shout> ProcessAsync(Title input, [EnumeratorCancellation] CancellationToken cancellationToken)
+		{
+			yield return new Shout(input.Value.ToUpperInvariant());
+			await Task.CompletedTask;
+		}
+	}
+
+	public sealed class NeedsMissingService(IFormatProvider missing) : IProcessor<TitlePage, Title>
+	{
+		public async IAsyncEnumerable<Title> ProcessAsync(TitlePage input, [EnumeratorCancellation] CancellationToken cancellationToken)
+		{
+			yield return new Title(missing.ToString()!);
+			await Task.CompletedTask;
+		}
+	}
+
+	public sealed class DisposalTracker
+	{
+		private int _disposed;
+
+		public int Disposed => _disposed;
+
+		public void Disposing() => Interlocked.Increment(ref _disposed);
+	}
+
+	public sealed class DisposableTitleProcessor(DisposalTracker tracker) : IProcessor<TitlePage, Title>, IDisposable
+	{
+		public async IAsyncEnumerable<Title> ProcessAsync(TitlePage input, [EnumeratorCancellation] CancellationToken cancellationToken)
+		{
+			yield return new Title(input.Title);
+			await Task.CompletedTask;
+		}
+
+		public void Dispose() => tracker.Disposing();
+	}
+
+	private sealed class ListSink : ISink<Shout>, IDisposable
+	{
+		private readonly ConcurrentQueue<Shout> _items = new();
+
+		public IReadOnlyList<Shout> Items => [.. _items];
+
+		public bool IsDisposed { get; private set; }
+
+		public void Dispose() => IsDisposed = true;
+
+		public ValueTask WriteAsync(Shout item, CancellationToken cancellationToken)
+		{
+			_items.Enqueue(item);
+			return ValueTask.CompletedTask;
+		}
+	}
+
+	// The HTTP client factory disposes handlers it rotates out; the fake must survive that.
+	private sealed class Shared(HttpMessageHandler inner) : HttpMessageHandler
+	{
+		private readonly HttpMessageInvoker _invoker = new(inner, disposeHandler: false);
+
+		protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+			=> _invoker.SendAsync(request, cancellationToken);
+
+		protected override void Dispose(bool disposing)
+		{
+			if (disposing)
+				_invoker.Dispose();
+
+			base.Dispose(disposing);
+		}
+	}
+}

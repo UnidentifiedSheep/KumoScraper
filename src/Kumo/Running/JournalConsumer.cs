@@ -1,0 +1,95 @@
+using Kumo.Abstractions.Storage;
+using Kumo.Pipelines;
+using Microsoft.Extensions.Logging;
+
+namespace Kumo.Running;
+
+/// <summary>Reads its source journal from its offset; each entry's output and offset are committed together.</summary>
+internal abstract partial class JournalConsumer : IAsyncDisposable
+{
+	private const int BatchSize = 50;
+
+	private readonly ILogger _logger;
+	private object? _owned;
+
+	protected JournalConsumer(StepDefinition step, ConsumerContext context)
+	{
+		Step = step;
+		Context = context;
+		Source = step.Source.Stage(context.Types);
+		_logger = context.Logging.CreateLogger(GetType());
+	}
+
+	public string Name => Step.Name;
+
+	protected StepDefinition Step { get; }
+
+	protected ConsumerContext Context { get; }
+
+	protected string Source { get; }
+
+	/// <summary>Until cancelled: the runner stops it when the whole pipeline is quiet.</summary>
+	public async Task RunAsync(Guid runId, CancellationToken cancellationToken)
+	{
+		while (true)
+		{
+			var offset = await Context.Store.GetOffsetAsync(runId, Name, 0, cancellationToken).ConfigureAwait(false);
+			var entries = await Context.Store.ReadAsync(runId, Source, offset, BatchSize, Partition.All, cancellationToken)
+				.ConfigureAwait(false);
+
+			if (entries.Count == 0)
+			{
+				await Task.Delay(Context.PollInterval, Context.Time, cancellationToken).ConfigureAwait(false);
+				continue;
+			}
+
+			foreach (var entry in entries)
+				await ConsumeSafelyAsync(runId, entry, cancellationToken).ConfigureAwait(false);
+		}
+	}
+
+	public async Task<ConsumerProgress> ProgressAsync(Guid runId, CancellationToken cancellationToken)
+		=> new(
+			await Context.Store.GetOffsetAsync(runId, Name, 0, cancellationToken).ConfigureAwait(false),
+			await Context.Store.LastSeqAsync(runId, Source, cancellationToken).ConfigureAwait(false));
+
+	/// <summary>The worker was created for this run, so it is disposed with the consumer.</summary>
+	public void Own(object worker) => _owned = worker;
+
+	public ValueTask DisposeAsync() => _owned.DisposeIfDisposableAsync();
+
+	protected abstract Task ConsumeAsync(Guid runId, JournalEntry entry, CancellationToken cancellationToken);
+
+	protected Task CommitOffsetAsync(IKumoTransaction transaction, JournalEntry entry, CancellationToken cancellationToken)
+		=> transaction.CommitOffsetAsync(Name, 0, entry.Seq, cancellationToken);
+
+	protected async Task<TInput> LoadAsync<TInput>(Guid runId, JournalEntry entry, CancellationToken cancellationToken)
+		=> Step.Source.IsPages
+			? (TInput)(object)await Context.Pages.LoadAsync(runId, entry, parentDepth: 1, cancellationToken).ConfigureAwait(false)
+			: (TInput)Context.Payloads.FromEntry(entry);
+
+	protected EntryRef From(JournalEntry entry) => new(Source, entry.Seq);
+
+	// A bad entry is logged and skipped, so one bug does not keep the run from finishing.
+	private async Task ConsumeSafelyAsync(Guid runId, JournalEntry entry, CancellationToken cancellationToken)
+	{
+		try
+		{
+			await ConsumeAsync(runId, entry, cancellationToken).ConfigureAwait(false);
+		}
+		catch (Exception e) when (e is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
+		{
+			LogEntryFailed(_logger, e, Name, Source, entry.Seq);
+
+			var transaction = await Context.Store.BeginAsync(runId, cancellationToken).ConfigureAwait(false);
+			await using (transaction.ConfigureAwait(false))
+			{
+				await CommitOffsetAsync(transaction, entry, cancellationToken).ConfigureAwait(false);
+				await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
+			}
+		}
+	}
+
+	[LoggerMessage(Level = LogLevel.Error, Message = "Step {Step} failed on entry {Seq} of {Source}; the entry is skipped.")]
+	private static partial void LogEntryFailed(ILogger logger, Exception exception, string step, string source, long seq);
+}
