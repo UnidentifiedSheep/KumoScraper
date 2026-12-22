@@ -121,6 +121,51 @@ public sealed class KumoRunnerTests
 	}
 
 	[Fact]
+	public async Task Lambdas_run_like_processors()
+	{
+		var http = new FakeHttp()
+			.On("https://shop.test/a", Ok("<h1>hello</h1>"))
+			.On("https://shop.test/b", Ok("<h1>bad</h1>"));
+		var sink = new ListSink();
+		await using var provider = await BuildAsync(http, p => p.Site(Site, s => Configure(s, http)
+				.Start<TitlePage>("https://shop.test/a")
+				.Start<TitlePage>("https://shop.test/b"))
+			.Select("titles", (TitlePage page) => new Title(page.Title))
+			.Where("not-bad", t => t.Value != "bad")
+			.Select("shout", (Title t, CancellationToken _) => Task.FromResult(new Shout(t.Value.ToUpperInvariant())))
+			.SaveTo(sink));
+
+		var run = await provider.GetRequiredService<IKumoRunner>().RunAsync("test", Token);
+
+		Assert.Equal(RunStatus.Completed, run.Status);
+		Assert.Equal([new Shout("HELLO")], sink.Items);
+	}
+
+	[Fact]
+	public async Task With_parents_zero_loads_no_parent()
+	{
+		var http = new FakeHttp()
+			.On("https://shop.test/list", Ok("<h1>list</h1>"))
+			.On("https://shop.test/item", Ok("<h1>item</h1>"));
+		var withParent = new ListSink();
+		var withoutParent = new ListSink();
+		await using var provider = await BuildAsync(http, p =>
+		{
+			var shop = p.Site(Site, s => Configure(s, http).Start<TitlePage>("https://shop.test/list"));
+			shop.Navigate<ToItem>();
+			shop.Select("with", (ItemPage page) => new Shout(page.ParentAs<TitlePage>()?.Title ?? "none"))
+				.SaveTo(withParent, o => o.Named("with-sink"));
+			shop.Select("without", (ItemPage page) => new Shout(page.ParentAs<TitlePage>()?.Title ?? "none"), o => o.WithParents(0))
+				.SaveTo(withoutParent, o => o.Named("without-sink"));
+		});
+
+		await provider.GetRequiredService<IKumoRunner>().RunAsync("test", Token);
+
+		Assert.Equal([new Shout("list")], withParent.Items);
+		Assert.Equal([new Shout("none")], withoutParent.Items);
+	}
+
+	[Fact]
 	public async Task Unknown_pipeline_throws()
 	{
 		await using var provider = await BuildAsync(new FakeHttp(), p => p.Site(Site));
@@ -154,6 +199,19 @@ public sealed class KumoRunnerTests
 	public sealed class TitlePage : HtmlPage
 	{
 		public string Title => Document.RequiredText("h1");
+	}
+
+	public sealed class ItemPage : HtmlPage;
+
+	public sealed class ToItem : IProcessor<TitlePage, Kumo.Abstractions.Http.Request>
+	{
+		public async IAsyncEnumerable<Kumo.Abstractions.Http.Request> ProcessAsync(
+			TitlePage input,
+			[EnumeratorCancellation] CancellationToken cancellationToken)
+		{
+			yield return Kumo.Abstractions.Http.Request.Get<ItemPage>("/item");
+			await Task.CompletedTask;
+		}
 	}
 
 	public sealed record Title(string Value);

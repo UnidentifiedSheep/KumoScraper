@@ -65,7 +65,7 @@ internal abstract partial class JournalConsumer : IAsyncDisposable
 
 	protected async Task<TInput> LoadAsync<TInput>(Guid runId, JournalEntry entry, CancellationToken cancellationToken)
 		=> Step.Source.IsPages
-			? (TInput)(object)await Context.Pages.LoadAsync(runId, entry, parentDepth: 1, cancellationToken).ConfigureAwait(false)
+			? (TInput)(object)await Context.Pages.LoadAsync(runId, entry, Step.ParentDepth, cancellationToken).ConfigureAwait(false)
 			: (TInput)Context.Payloads.FromEntry(entry);
 
 	protected EntryRef From(JournalEntry entry) => new(Source, entry.Seq);

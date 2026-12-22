@@ -18,7 +18,7 @@ internal static class ConsumerFactory
 			ProcessStep process => Make(
 				typeof(ProcessorConsumer<,>).MakeGenericType(process.Source.Type, process.Output),
 				process,
-				ActivatorUtilities.CreateInstance(services, process.Processor),
+				process.CreateProcessor(services),
 				owned: true,
 				context),
 			SinkStep save => Make(

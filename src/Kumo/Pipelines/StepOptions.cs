@@ -1,0 +1,49 @@
+namespace Kumo.Pipelines;
+
+public sealed class StepOptions
+{
+	internal string? Name { get; private set; }
+
+	internal int? ParentDepth { get; private set; }
+
+	/// <summary>Wins over <c>[KumoStep]</c> and the type name.</summary>
+	public StepOptions Named(string name)
+	{
+		ArgumentException.ThrowIfNullOrWhiteSpace(name);
+		Name = name;
+		return this;
+	}
+
+	/// <summary>Parents loaded with each page: 0 — none, 1 — the parent only, and so on.</summary>
+	public StepOptions WithParents(int depth)
+	{
+		ArgumentOutOfRangeException.ThrowIfNegative(depth);
+		ParentDepth = depth;
+		return this;
+	}
+
+	internal static StepOptions Of(Action<StepOptions>? configure)
+	{
+		var options = new StepOptions();
+		configure?.Invoke(options);
+		return options;
+	}
+
+	internal string NameOr(Type type) => Name ?? StepNames.Of(type);
+
+	internal int DepthFor(StepSource source, int pagesDefault)
+	{
+		if (source.IsPages)
+			return ParentDepth ?? pagesDefault;
+
+		return ParentDepth is null
+			? 0
+			: throw new ArgumentException($"WithParents applies to steps that read pages; '{Name}' reads {source.Type.Name}.");
+	}
+
+	internal void EnsureNoName(string name)
+	{
+		if (Name is not null)
+			throw new ArgumentException($"Step '{name}' already has a name; Named is for steps named after their type.");
+	}
+}

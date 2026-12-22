@@ -62,6 +62,77 @@ public sealed class PipelineBuilderTests
 	}
 
 	[Fact]
+	public void Named_wins_and_lets_one_processor_run_twice()
+	{
+		var pipeline = Build(p =>
+		{
+			var shop = p.Site("shop");
+			shop.Process<PinnedTitleProcessor, Title>(o => o.Named("titles-v2"));
+			shop.Process<PinnedTitleProcessor, Title>();
+		});
+
+		Assert.Equal(["titles-v2", "titles"], pipeline.Steps.Select(s => s.Name));
+	}
+
+	[Fact]
+	public void Parents_are_loaded_by_processors_and_not_by_navigators_unless_asked()
+	{
+		var pipeline = Build(p =>
+		{
+			var shop = p.Site("shop");
+			shop.Navigate<Links>();
+			shop.Process<TitleProcessor, Title>();
+			shop.Process<TitleProcessor, Title>(o => o.Named("deep").WithParents(2));
+			shop.Select("lambda", (TitlePage page) => new Title(page.Title), o => o.WithParents(0));
+		});
+
+		Assert.Equal([0, 1, 2, 0], pipeline.Steps.Select(s => s.ParentDepth));
+	}
+
+	[Fact]
+	public void Parents_make_no_sense_for_steps_that_read_items()
+	{
+		Assert.Throws<ArgumentException>(() => Build(p => p.Site("shop")
+			.Process<TitleProcessor, Title>()
+			.Process<ShoutProcessor, Shout>(o => o.WithParents(1))));
+		Assert.Throws<ArgumentException>(() => Build(p => p.Site("shop")
+			.Process<TitleProcessor, Title>()
+			.SaveTo<TitleSink>(o => o.WithParents(1))));
+	}
+
+	[Fact]
+	public void Lambdas_need_a_name_given_once()
+	{
+		Assert.Throws<ArgumentException>(() => Build(p => p.Site("shop").Select(" ", (TitlePage page) => new Title(page.Title))));
+		Assert.Throws<ArgumentException>(() => Build(p => p.Site("shop")
+			.Select("titles", (TitlePage page) => new Title(page.Title), o => o.Named("other"))));
+	}
+
+	[Fact]
+	public void Lambdas_chain_like_processors()
+	{
+		var pipeline = Build(p => p.Site("shop")
+			.Select("titles", (TitlePage page) => new Title(page.Title))
+			.Where("long", t => t.Value.Length > 3)
+			.SelectMany("words", t => t.Value.Split(' ').Select(w => new Shout(w)))
+			.SaveTo<NullSink>());
+
+		var steps = pipeline.Steps.ToDictionary(s => s.Name, s => s.Source);
+		Assert.Equal(StepSource.Pages("shop", typeof(TitlePage)), steps["titles"]);
+		Assert.Equal(StepSource.Output("titles", typeof(Title)), steps["long"]);
+		Assert.Equal(StepSource.Output("long", typeof(Title)), steps["words"]);
+		Assert.Equal(StepSource.Output("words", typeof(Shout)), steps[nameof(NullSink)]);
+	}
+
+	[Fact]
+	public void Registered_types_are_in_the_registry()
+	{
+		var builder = new KumoBuilder().AddPipeline("test", p => p.Site("shop")).RegisterType<Unused>();
+
+		Assert.Contains(typeof(Unused), KumoTypes.Create(builder.Build(), builder.Types).Types);
+	}
+
+	[Fact]
 	public void Add_kumo_twice_fails()
 	{
 		var services = new Microsoft.Extensions.DependencyInjection.ServiceCollection().AddKumo(k => k.AddPipeline("a", _ => { }));
@@ -90,7 +161,17 @@ public sealed class PipelineBuilderTests
 	private static PipelineDefinition Build(Action<PipelineBuilder> configure)
 		=> Assert.Single(new KumoBuilder().AddPipeline("test", configure).Build());
 
-	public sealed class TitlePage : HtmlPage;
+	public sealed class TitlePage : HtmlPage
+	{
+		public string Title => Document.RequiredText("h1");
+	}
+
+	public sealed record Unused(int Value);
+
+	public sealed class TitleSink : ISink<Title>
+	{
+		public ValueTask WriteAsync(Title item, CancellationToken cancellationToken) => ValueTask.CompletedTask;
+	}
 
 	public sealed class OnlyRequestedPage : HtmlPage;
 
