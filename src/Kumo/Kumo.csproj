@@ -9,4 +9,7 @@
   <ItemGroup>
     <ProjectReference Include="../Kumo.Abstractions/Kumo.Abstractions.csproj" />
   </ItemGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="Kumo.Tests" />
+  </ItemGroup>
 </Project>

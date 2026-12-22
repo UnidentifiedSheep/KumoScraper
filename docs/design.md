@@ -19,12 +19,25 @@
             └────────────────────────────────────────────────────────────────────────┘
 ```
 
+## Пакеты
+
+```
+Kumo.Abstractions   — контракты без внешних зависимостей: Request, Response, Page, Page<TDocument>,
+                      IPageParser<T>, Spider, IProcessor, ISink, интерфейсы хранилища и загрузки
+Kumo                — движок, пайплайн, runner, загрузчик, лимитеры, in-memory хранилище,
+                      форматы страниц: HtmlPage (AngleSharp), JsonPage<T>/JsonPage (System.Text.Json)
+Kumo.Postgres       — хранилище на Postgres (зависит только от абстракций)
+```
+
+Весь код, тесты и сэмплы лежат в `src/`.
+
 ## Роли
 
 | Компонент | Что делает | Чего не делает |
 |---|---|---|
 | **Spider** | Навигация: стартовые запросы, разбор ссылок, `Follow`, тип страницы | Не извлекает данные |
-| **Page** | Тип страницы как класс C#: `Url`, `Response`, `Html`, `Json`, `Parent` | — |
+| **Page** | Тип страницы как класс C#: `Url`, `Response`, `Body`, `Parent`; `Page<TDocument>` добавляет `Document` | — |
+| **IPageParser\<T>** | Разбор тела ответа в документ формата `T` (HTML, JSON, XML, …) | — |
 | **Processor** | `IProcessor<TIn, TOut>`: страница или record → records | Не знает, куда пишутся данные |
 | **Sink** | `ISink<T>`: запись в БД, файл, API | — |
 | **Limiter / Proxy / UA** | Точки расширения загрузки, общие по типу (singleton) | — |
@@ -32,7 +45,17 @@
 ## Правила
 
 - **Спайдер разбирает страницу только ради ссылок.** Данные извлекают только процессоры.
-- **Данные из навигации** берутся через `page.Parent`: процессор смотрит в страницу, с которой пришёл спайдер.
+- **Формат определяется типом страницы.** `Page<TDocument>` разбирает тело своим `Parser`
+  лениво и один раз (если документ не нужен, тело не разбирается). Готовые форматы в `Kumo`:
+  `HtmlPage`, `JsonPage<T>`, `JsonPage`. Свой формат — это `IPageParser<T>` плюс базовая `Page<T>`.
+  Конкретная страница может переопределить `Parser`, чтобы обойти особенности сайта.
+- **Спайдер и процессор работают со страницами**, а не с `Response`. Сырой ответ доступен как `page.Response`.
+- **Обработчик навигации** — метод экземпляра спайдера с одним параметром-страницей, который возвращает
+  `IAsyncEnumerable<Request>` или `IEnumerable<Request>`. Тип страницы берётся из параметра:
+  `Follow(next, ParseCatalog)`. В запросе хранится только имя метода, поэтому лямбды и перегрузки
+  обработчиков запрещены. Сигнатура проверяется при вызове `Get`/`Follow` с понятной ошибкой.
+- **Данные из навигации** берутся через `page.Parent` / `page.ParentAs<T>()`:
+  процессор смотрит в страницу, с которой пришёл спайдер.
 - **Режим этапа:** по умолчанию ждёт завершения предыдущего этапа; `Streaming()` берёт данные по мере появления.
   Одинаково для `Process`, `Crawl` и `SaveTo`. У первого `Crawl` входа нет, и опции `Streaming` у него нет.
 - **Потребители независимы:** у каждого процессора и sink'а своя позиция в журнале.
@@ -74,8 +97,10 @@ Raw store (файлы / S3):
 ### Типы страниц и данные
 
 ```csharp
-public sealed class CatalogItemPage : Page;
-public sealed class ProductPage : Page;
+public sealed class CatalogPage : HtmlPage;
+public sealed class CatalogItemPage : HtmlPage;
+public sealed class ProductPage : HtmlPage;
+public sealed class ProductApiPage : JsonPage<ProductDto>;     // API магазина отдаёт JSON
 
 public record ProductLink(string Url);
 public record Article(string Sku, string Brand, decimal Price, string? Category);
@@ -90,15 +115,15 @@ public class CatalogSpider : Spider
     public override IEnumerable<Request> Start() =>
         [Get("https://site.com/catalog", ParseCatalog)];
 
-    async IAsyncEnumerable<Follow> ParseCatalog(Response res)
+    async IAsyncEnumerable<Request> ParseCatalog(CatalogPage page)
     {
-        foreach (var href in res.Html.Links(".product a"))
-            yield Follow<CatalogItemPage>(href);          // лист: скачать и сохранить
-        if (res.Html.Link(".next") is { } next)
-            yield Follow(next, ParseCatalog);              // навигация дальше
+        foreach (var href in page.Document.Links(".product a"))
+            yield return Follow<CatalogItemPage>(href);   // лист: скачать и сохранить
+        if (page.Document.Link(".next") is { } next)
+            yield return Follow(next, ParseCatalog);       // навигация дальше
     }
 
-    public override bool IsBlocked(Response res) => res.Html.Exists("#captcha");
+    public override bool IsBlocked(Response response) => response.StatusCode == 403;
 }
 
 // спайдер, который получает данные от предыдущего этапа
@@ -125,12 +150,36 @@ public class ArticleCardParser : IProcessor<ProductPage, Article>
     public async IAsyncEnumerable<Article> ProcessAsync(ProductPage page, CancellationToken ct)
     {
         yield return new Article(
-            Sku:      page.Html.Text(".sku"),
-            Brand:    page.Html.Text(".brand"),
-            Price:    page.Html.Decimal(".price"),
-            Category: page.Parent?.Html.Text("h1"));
+            Sku:      page.Document.Text(".sku"),
+            Brand:    page.Document.Text(".brand"),
+            Price:    page.Document.Decimal(".price"),
+            Category: page.ParentAs<CatalogPage>()?.Document.Text("h1"));
     }
 }
+
+public class ApiArticleParser : IProcessor<ProductApiPage, Article>
+{
+    public async IAsyncEnumerable<Article> ProcessAsync(ProductApiPage page, CancellationToken ct)
+    {
+        yield return new Article(page.Document.Sku, page.Document.Brand, page.Document.Price, null);
+    }
+}
+```
+
+### Свой формат страницы
+
+```csharp
+public sealed class XmlParser : IPageParser<XDocument>
+{
+    public XDocument Parse(Response response) => XDocument.Load(new MemoryStream(response.Body.ToArray()));
+}
+
+public abstract class XmlPage : Page<XDocument>
+{
+    protected override IPageParser<XDocument> Parser { get; } = new XmlParser();
+}
+
+public sealed class SitemapPage : XmlPage;
 ```
 
 ### Sinks и точки расширения
