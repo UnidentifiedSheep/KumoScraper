@@ -174,7 +174,12 @@ public sealed class SiteFetcherTests
 	[Fact]
 	public async Task Classifiers_can_block_and_reject_pages_that_look_fine()
 	{
-		await using var bench = await FetchingBench.CreateAsync(b => b.Options.UseClassifier<DefaultResponseClassifier>().UseClassifier<CaptchaDetector>().UseClassifier<SoftNotFound>());
+		// Both requests go to one host: without this the captcha would pause it and the other would wait on the fake clock.
+		await using var bench = await FetchingBench.CreateAsync(b =>
+		{
+			b.LimiterOptions.BlockedPause = TimeSpan.Zero;
+			b.Options.UseClassifier<DefaultResponseClassifier>().UseClassifier<CaptchaDetector>().UseClassifier<SoftNotFound>();
+		});
 		const string captcha = "https://shop.test/p/captcha";
 		const string missing = "https://shop.test/p/missing";
 		bench.Http.On(captcha, Ok("<div class='g-recaptcha'></div>"), Ok("<h1>ok</h1>"));
@@ -273,7 +278,7 @@ public sealed class SiteFetcherTests
 
 		await bench.ProcessDueAsync();
 
-		Assert.Equal("Classifier failed: InvalidOperationException: bug", (await bench.OnlyRequestAsync(RequestStatus.Failed)).LastError);
+		Assert.Equal("Classifier Throwing failed: InvalidOperationException: bug", (await bench.OnlyRequestAsync(RequestStatus.Failed)).LastError);
 	}
 
 	[Fact]

@@ -3,6 +3,7 @@ using Kumo.Abstractions.Pages;
 using Kumo.Abstractions.Serialization;
 using Kumo.Abstractions.Storage;
 using Kumo.Fetching;
+using Kumo.Fetching.Verdicts;
 using Kumo.Pages.Html;
 using Kumo.Storage.EntityFramework;
 using Kumo.Storage.Sqlite;
@@ -53,6 +54,7 @@ internal sealed class FetchingBench : IAsyncDisposable
 			.AddSingleton<TimeProvider>(bench.Time)
 			.AddSingleton(bench.Types)
 			.AddKumoSqliteInMemory()
+			.AddKumoFetching()
 			.BuildServiceProvider();
 		await bench._services.MigrateKumoAsync(Token);
 
@@ -66,9 +68,8 @@ internal sealed class FetchingBench : IAsyncDisposable
 			ResponseClassifiers.Create(bench._services, bench.Options),
 			bench._limiter,
 			SiteComponents.Create<IRetryStrategy>(bench._services, bench.Options, bench.Options.RetryStrategy),
+			bench._services.GetRequiredService<VerdictDispatcher>(),
 			bench.Store,
-			bench.Raw,
-			bench.Types,
 			bench.Time);
 		bench.Loader = new PageLoader(bench.Store, bench.Raw, bench.Types);
 		bench.RunId = (await bench.Store.CreateRunAsync("test", Token)).Id;

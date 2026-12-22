@@ -1,24 +1,24 @@
-using System.Collections.Frozen;
 using Kumo.Abstractions.Http;
-using Kumo.Abstractions.Serialization;
 using Kumo.Abstractions.Storage;
 using Kumo.Fetching.Verdicts;
+using Kumo.Workers;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 
 namespace Kumo.Fetching;
 
 /// <summary>
-/// Downloads a site's queue: lease → limiter → fetch → classifiers → the handler of the verdict.
-/// Retries go through the queue, so they survive a restart and do not hold a download slot while waiting.
+/// Downloads a site's queue: a pool of <see cref="SiteOptions.MaxConcurrency"/> workers takes leased requests
+/// and runs one <see cref="FetchAttempt"/> each. Retries go through the queue, so they survive a restart
+/// and do not hold a worker while waiting.
 /// </summary>
-public sealed class SiteFetcher
+internal sealed partial class SiteFetcher
 {
 	private readonly SiteOptions _site;
-	private readonly IFetcher _fetcher;
-	private readonly IReadOnlyList<IResponseClassifier> _classifiers;
-	private readonly IRequestLimiter _limiter;
 	private readonly IKumoStore _store;
-	private readonly TimeProvider _time;
-	private readonly FrozenDictionary<ResponseVerdictKind, IVerdictHandler> _handlers;
+	private readonly ILogger _logger;
+	private readonly FetchAttempt _attempt;
+	private readonly WorkerPool<QueuedRequest> _pool;
 
 	public SiteFetcher(
 		SiteOptions site,
@@ -26,104 +26,45 @@ public sealed class SiteFetcher
 		IReadOnlyList<IResponseClassifier> classifiers,
 		IRequestLimiter limiter,
 		IRetryStrategy retries,
+		VerdictDispatcher verdicts,
 		IKumoStore store,
-		IRawStore raw,
-		TypeRegistry types,
-		TimeProvider time)
+		TimeProvider time,
+		ILogger<SiteFetcher>? logger = null)
 	{
 		ArgumentNullException.ThrowIfNull(site);
 
 		_site = site;
-		_fetcher = fetcher;
-		_classifiers = classifiers;
-		_limiter = limiter;
 		_store = store;
-		_time = time;
-		_handlers = new IVerdictHandler[]
-		{
-			new AcceptHandler(site.Name, store, raw, types),
-			new RejectHandler(store),
-			new FailHandler(store),
-			new RetryHandler(store, retries, time),
-			new BlockHandler(store, retries, time),
-		}.ToFrozenDictionary(h => h.Kind);
+		_logger = logger ?? NullLogger<SiteFetcher>.Instance;
+		_attempt = new FetchAttempt(site, fetcher, classifiers, limiter, retries, verdicts, store, time);
+		_pool = new WorkerPool<QueuedRequest>(site.MaxConcurrency, site.PollInterval, time);
 	}
 
-	/// <summary>Until nothing is pending or leased; waits for retries that are not due yet.</summary>
-	public async Task RunUntilIdleAsync(Guid runId, CancellationToken cancellationToken)
-	{
-		while (true)
-		{
-			if (await ProcessDueAsync(runId, cancellationToken).ConfigureAwait(false) > 0)
-				continue;
+	/// <summary>Until nothing is pending, leased or in progress; waits for retries that are not due yet.</summary>
+	public Task RunUntilIdleAsync(Guid runId, CancellationToken cancellationToken)
+		=> _pool.RunAsync(
+			(count, token) => LeaseAsync(runId, count, token),
+			(request, token) => _attempt.RunAsync(runId, request, token),
+			async token => (await _store.CountAsync(runId, _site.Name, token).ConfigureAwait(false)).IsIdle,
+			LogFailure,
+			cancellationToken);
 
-			if ((await _store.CountAsync(runId, _site.Name, cancellationToken).ConfigureAwait(false)).IsIdle)
-				return;
-
-			await Task.Delay(_site.PollInterval, _time, cancellationToken).ConfigureAwait(false);
-		}
-	}
-
-	/// <summary>One pass over what is due now.</summary>
+	/// <summary>One pass over what is due now, without waiting for more; handy in tests.</summary>
 	/// <returns>How many requests were taken.</returns>
-	public async Task<int> ProcessDueAsync(Guid runId, CancellationToken cancellationToken)
-	{
-		var leased = await _store.LeaseAsync(runId, _site.Name, _site.MaxConcurrency * 2, _site.LeaseFor, cancellationToken)
-			.ConfigureAwait(false);
+	public Task<int> ProcessDueAsync(Guid runId, CancellationToken cancellationToken)
+		=> _pool.RunOnceAsync(
+			(count, token) => LeaseAsync(runId, count, token),
+			(request, token) => _attempt.RunAsync(runId, request, token),
+			LogFailure,
+			cancellationToken);
 
-		await Parallel.ForEachAsync(
-				leased,
-				new ParallelOptions { MaxDegreeOfParallelism = _site.MaxConcurrency, CancellationToken = cancellationToken },
-				(request, token) => new ValueTask(ProcessAsync(runId, request, token)))
-			.ConfigureAwait(false);
+	private Task<IReadOnlyList<QueuedRequest>> LeaseAsync(Guid runId, int count, CancellationToken cancellationToken)
+		=> _store.LeaseAsync(runId, _site.Name, count, _site.LeaseFor, cancellationToken);
 
-		return leased.Count;
-	}
+	// The request comes back when its lease expires.
+	private void LogFailure(QueuedRequest request, Exception exception)
+		=> LogRequestFailed(_logger, exception, request.Id, request.Request.Url, _site.Name);
 
-	private async Task ProcessAsync(Guid runId, QueuedRequest queued, CancellationToken cancellationToken)
-	{
-		Response? response = null;
-		Exception? error = null;
-
-		using (await _limiter.AcquireAsync(queued.Request, cancellationToken).ConfigureAwait(false))
-		{
-			// After a long limiter wait the lease may be about to expire and the request handed out again.
-			// Give it back untouched instead of downloading it twice; it does not use up an attempt.
-			if (queued.LeasedUntil is { } leasedUntil && _time.GetUtcNow() + _site.Timeout >= leasedUntil)
-			{
-				await _store.RunAsync(runId, tx => tx.ReleaseAsync(queued.Id, leasedUntil, cancellationToken), cancellationToken)
-					.ConfigureAwait(false);
-				return;
-			}
-
-			try
-			{
-				response = await _fetcher.FetchAsync(queued.Request, cancellationToken).ConfigureAwait(false);
-			}
-			catch (Exception e) when (e is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
-			{
-				error = e;
-			}
-		}
-
-		var verdict = Classify(queued.Request, response, error);
-		_limiter.Report(queued.Request, verdict);
-
-		await _handlers[verdict.Kind]
-			.HandleAsync(new Attempt(runId, queued, response, verdict), cancellationToken)
-			.ConfigureAwait(false);
-	}
-
-	// A broken classifier fails the request with its error instead of leaving it to come back forever.
-	private ResponseVerdict Classify(Request request, Response? response, Exception? error)
-	{
-		try
-		{
-			return ResponseClassifiers.Run(_classifiers, request, response, error);
-		}
-		catch (Exception e)
-		{
-			return ResponseVerdict.Fail($"Classifier failed: {e.GetType().Name}: {e.Message}");
-		}
-	}
+	[LoggerMessage(Level = LogLevel.Error, Message = "Request {RequestId} ({Url}) of site {Site} failed; it comes back when its lease expires.")]
+	private static partial void LogRequestFailed(ILogger logger, Exception exception, long requestId, Uri url, string site);
 }

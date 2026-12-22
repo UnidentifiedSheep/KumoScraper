@@ -302,5 +302,13 @@ dotnet_naming_symbols.type_parameters.applicable_kinds = type_parameter
 dotnet_naming_style.type_parameter_name.required_prefix = T
 dotnet_naming_style.type_parameter_name.capitalization = pascal_case
 
+# =========================================================
+# XML documentation
+# =========================================================
+
+# Comments are optional: a member may document only some of its parameters, or have no comment at all.
+dotnet_diagnostic.CS1573.severity = none
+dotnet_diagnostic.CS1591.severity = none
+
 [*.{g.cs,g.i.cs,generated.cs,Designer.cs}]
 generated_code = true

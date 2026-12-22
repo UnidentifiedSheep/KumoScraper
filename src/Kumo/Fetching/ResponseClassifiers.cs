@@ -16,6 +16,7 @@ public static class ResponseClassifiers
 	/// <summary>
 	/// Each classifier sees the verdict so far and returns it or its own. The chain starts from Accept for a response
 	/// and from Retry for an error, so a chain without the default classifier still retries network errors.
+	/// A classifier that throws fails the request with its error instead of leaving it to come back forever.
 	/// </summary>
 	public static ResponseVerdict Run(IReadOnlyList<IResponseClassifier> chain, Request request, Response? response, Exception? error)
 	{
@@ -24,7 +25,16 @@ public static class ResponseClassifiers
 		var start = error is null ? ResponseVerdict.Accept : ResponseVerdict.Retry(Describe(error));
 		var outcome = new FetchOutcome(request, response, error, start);
 		foreach (var classifier in chain)
-			outcome = outcome with { Verdict = classifier.Classify(outcome) };
+		{
+			try
+			{
+				outcome = outcome with { Verdict = classifier.Classify(outcome) };
+			}
+			catch (Exception e)
+			{
+				return ResponseVerdict.Fail($"Classifier {classifier.GetType().Name} failed: {Describe(e)}");
+			}
+		}
 
 		// There is nothing to store without a response; accepting it would bring the request back forever.
 		return outcome.Verdict.Kind == ResponseVerdictKind.Accept && response is null

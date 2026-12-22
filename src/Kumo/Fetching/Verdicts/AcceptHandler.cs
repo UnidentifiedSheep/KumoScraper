@@ -5,7 +5,7 @@ using Kumo.Abstractions.Storage;
 namespace Kumo.Fetching.Verdicts;
 
 /// <summary>Stores the page: body in the raw store, then the journal entry and Complete in one transaction.</summary>
-internal sealed class AcceptHandler(string site, IKumoStore store, IRawStore raw, TypeRegistry types) : IVerdictHandler
+internal sealed class AcceptHandler(IKumoStore store, IRawStore raw, TypeRegistry types) : IVerdictHandler
 {
 	private readonly RequestSerializer _requests = new(types);
 
@@ -23,7 +23,7 @@ internal sealed class AcceptHandler(string site, IKumoStore store, IRawStore raw
 		await store.RunAsync(attempt.RunId, async tx =>
 		{
 			await tx.AppendAsync(
-					PageJournal.StageOf(types, site, attempt.Request.Request.PageType),
+					PageJournal.StageOf(types, attempt.Request.Site, attempt.Request.Request.PageType),
 					[PageJournal.Entry(types, _requests, response, rawKey, attempt.Request.Parent)],
 					cancellationToken)
 				.ConfigureAwait(false);
