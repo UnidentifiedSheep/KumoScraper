@@ -230,6 +230,82 @@ public sealed class KumoRunnerTests
 	}
 
 	[Fact]
+	public async Task Site_fetches_what_another_step_links_to_once_per_url()
+	{
+		var http = new FakeHttp()
+			.On("https://shop.test/a", Ok("<h1>x</h1>"))
+			.On("https://shop.test/b", Ok("<h1>x</h1>"))
+			.On("https://cards.test/x", Ok("<h1>card</h1>"))
+			.On("https://cards.test/static", Ok("<h1>static</h1>"));
+		var sink = new ListSink();
+		await using var provider = await BuildAsync(http, p =>
+		{
+			var links = p.Site(Site, s => Configure(s, http).Start<TitlePage>("https://shop.test/a").Start<TitlePage>("https://shop.test/b"))
+				.Select("links", (TitlePage page) => new Title(page.Title));
+			p.Site("cards", s => Configure(s, http).Start<TitlePage>("https://cards.test/static"))
+				.StartFrom(links, l => Kumo.Abstractions.Http.Request.Get<TitlePage>($"https://cards.test/{l.Value}"))
+				.Select("cards", (TitlePage page) => new Shout(page.Title))
+				.SaveTo(sink);
+		});
+
+		var run = await provider.GetRequiredService<IKumoRunner>().RunAsync("test", Token);
+
+		Assert.Equal(RunStatus.Completed, run.Status);
+		Assert.Equal([new Shout("card"), new Shout("static")], sink.Items.OrderBy(i => i.Value));
+		Assert.Equal(1, http.CallsTo("https://cards.test/x"));
+	}
+
+	[Theory]
+	[InlineData(false)]
+	[InlineData(true)]
+	public async Task Start_from_waits_for_its_source_unless_streaming(bool streaming)
+	{
+		var gate = new TaskCompletionSource();
+		var http = Gated(gate).On("https://cards.test/a", Ok("<h1>card</h1>")).On("https://cards.test/b", Ok("<h1>card</h1>"));
+		await using var provider = await BuildAsync(http, p =>
+		{
+			var links = p.Site(Site, s => Start(Configure(s, http)))
+				.Select("links", (TitlePage page) => new Title(page.Title), o => o.Streaming());
+			p.Site("cards", s => Configure(s, http))
+				.StartFrom(
+					links,
+					l => Kumo.Abstractions.Http.Request.Get<TitlePage>($"https://cards.test/{l.Value}"),
+					o => { if (streaming) o.Streaming(); });
+		});
+
+		var run = provider.GetRequiredService<IKumoRunner>().RunAsync("test", Token);
+		await Until(() => http.CallsTo("https://shop.test/b") == 1);
+		if (streaming)
+			await Until(() => http.CallsTo("https://cards.test/a") == 1);
+		else
+		{
+			await Task.Delay(Poll * 10, Token);
+			Assert.Equal(0, http.CallsTo("https://cards.test/a"));
+		}
+
+		gate.SetResult();
+		Assert.Equal(RunStatus.Completed, (await run).Status);
+		Assert.Equal(1, http.CallsTo("https://cards.test/b"));
+	}
+
+	[Fact]
+	public async Task Relative_url_from_start_from_is_skipped()
+	{
+		var http = new FakeHttp().On("https://shop.test/a", Ok("<h1>x</h1>"));
+		await using var provider = await BuildAsync(http, p =>
+		{
+			var links = p.Site(Site, s => Configure(s, http).Start<TitlePage>("https://shop.test/a"))
+				.Select("links", (TitlePage page) => new Title(page.Title));
+			p.Site("cards", s => Configure(s, http)).StartFrom(links, _ => Kumo.Abstractions.Http.Request.Get<TitlePage>("/relative"));
+		});
+
+		var run = await provider.GetRequiredService<IKumoRunner>().RunAsync("test", Token);
+
+		Assert.Equal(RunStatus.Completed, run.Status);
+		Assert.Single(http.Requests);
+	}
+
+	[Fact]
 	public async Task Unknown_pipeline_throws()
 	{
 		await using var provider = await BuildAsync(new FakeHttp(), p => p.Site(Site));

@@ -34,6 +34,15 @@ internal sealed record ProcessStep(
 	public override Type? ScanRoot => Declarer;
 }
 
+/// <summary>Items in, requests out to <paramref name="Site"/>'s queue.</summary>
+internal sealed record FeedStep(string Name, StepSource Source, bool Streaming, string Site, Type Declarer, Delegate Feed)
+	: StepDefinition(Name, Source, 0, Streaming)
+{
+	public override IEnumerable<Type> Types => [Source.Type];
+
+	public override Type? ScanRoot => Declarer;
+}
+
 /// <param name="OwnsSink">The runner created the sink and disposes it; a sink given as an instance belongs to the caller.</param>
 internal sealed record SinkStep(string Name, StepSource Source, bool Streaming, Func<IServiceProvider, object> CreateSink, bool OwnsSink)
 	: StepDefinition(Name, Source, 0, Streaming)

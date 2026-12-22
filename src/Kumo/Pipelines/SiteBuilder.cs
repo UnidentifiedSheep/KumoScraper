@@ -30,6 +30,24 @@ public sealed class SiteBuilder
 		return this;
 	}
 
+	/// <summary>Items of <paramref name="source"/> become requests of this site; URLs must be absolute.</summary>
+	public SiteBuilder StartFrom<T>(PipelineStage<T> source, Func<T, Request> request, Action<StepOptions>? configure = null)
+	{
+		ArgumentNullException.ThrowIfNull(request);
+
+		return AddFeed(source, request, item => [request(item)], configure);
+	}
+
+	public SiteBuilder StartFrom<T>(
+		PipelineStage<T> source,
+		Func<T, IEnumerable<Request>> requests,
+		Action<StepOptions>? configure = null)
+	{
+		ArgumentNullException.ThrowIfNull(requests);
+
+		return AddFeed(source, requests, requests, configure);
+	}
+
 	public PipelineStage<TOutput> Process<TProcessor, TOutput>(Action<StepOptions>? configure = null) where TProcessor : class
 	{
 		var page = ProcessorTypes.PageInput(typeof(TProcessor), typeof(TOutput))
@@ -62,6 +80,29 @@ public sealed class SiteBuilder
 		Action<StepOptions>? configure = null)
 		where TPage : Page
 		=> AddLambda<TPage, TOutput>(name, selector, configure, DelegateProcessors.SelectMany(selector));
+
+	private SiteBuilder AddFeed<T>(
+		PipelineStage<T> source,
+		Delegate lambda,
+		Func<T, IEnumerable<Request>> feed,
+		Action<StepOptions>? configure)
+	{
+		ArgumentNullException.ThrowIfNull(source);
+		if (source.Pipeline != _pipeline)
+			throw new ArgumentException($"StartFrom of site '{Options.Name}' takes a step of another pipeline.", nameof(source));
+
+		var options = StepOptions.Of(configure);
+		var from = StepSource.Output(source.Step, typeof(T));
+		options.DepthFor(from, 0);
+		_pipeline.Add(new FeedStep(
+			options.Name ?? $"{Options.Name}<-{source.Step}",
+			from,
+			options.IsStreaming,
+			Options.Name,
+			lambda.Method.DeclaringType ?? typeof(T),
+			feed));
+		return this;
+	}
 
 	private PipelineStage<TOutput> AddLambda<TPage, TOutput>(
 		string name,

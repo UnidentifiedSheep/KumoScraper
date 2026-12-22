@@ -27,6 +27,12 @@ internal static class ConsumerFactory
 				save.CreateSink(services),
 				save.OwnsSink,
 				context),
+			FeedStep feed => Make(
+				typeof(FeederConsumer<>).MakeGenericType(feed.Source.Type),
+				feed,
+				feed.Feed,
+				owned: false,
+				context),
 			_ => throw new ArgumentException($"Unknown step '{step.GetType().Name}'.", nameof(step)),
 		};
 

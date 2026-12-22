@@ -29,8 +29,9 @@ public sealed class PipelineBuilder
 		var duplicates = _steps.GroupBy(s => s.Name).Where(g => g.Count() > 1).Select(g => g.Key).ToList();
 		if (duplicates.Count > 0)
 			throw new InvalidOperationException(
-				$"Pipeline '{Name}' has steps with the same name: {string.Join(", ", duplicates)}.");
+				$"Pipeline '{Name}' has steps with the same name: {string.Join(", ", duplicates)}; use Named.");
 
+		StageGraph.EnsureNoCycles(Name, _steps);
 		return new PipelineDefinition(Name, _sites, _steps);
 	}
 }

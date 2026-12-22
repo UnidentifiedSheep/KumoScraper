@@ -15,6 +15,10 @@ public sealed class PipelineStage<T>
 		_step = step;
 	}
 
+	internal PipelineBuilder Pipeline => _pipeline;
+
+	internal string Step => _step;
+
 	public PipelineStage<TOutput> Process<TProcessor, TOutput>(Action<StepOptions>? configure = null)
 		where TProcessor : class, IProcessor<T, TOutput>
 	{

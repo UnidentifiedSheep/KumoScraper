@@ -112,6 +112,9 @@ internal sealed class KumoRunner(
 
 			foreach (var site in definition.Sites.Where(s => !stages.IsComplete(StageKey.OfSite(s.Name))))
 			{
+				if (consumers.Any(c => c.Definition is FeedStep feed && feed.Site == site.Name && !stages.IsComplete(StageKey.OfStep(c.Name))))
+					continue;
+
 				var navigators = consumers.Where(c => c.Definition is NavigateStep && c.Definition.Source.Site == site.Name).ToList();
 				if (!await IsSiteQuietAsync(runId, site.Name, navigators, cancellationToken).ConfigureAwait(false))
 					continue;

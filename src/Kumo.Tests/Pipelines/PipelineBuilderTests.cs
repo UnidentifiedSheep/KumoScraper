@@ -140,6 +140,55 @@ public sealed class PipelineBuilderTests
 	}
 
 	[Fact]
+	public void Start_from_is_a_step_named_after_site_and_source()
+	{
+		var pipeline = Build(p =>
+		{
+			var titles = p.Site("shop").Process<TitleProcessor, Title>();
+			p.Site("cards")
+				.StartFrom(titles, t => Request.Get<TitlePage>($"https://cards.test/{t.Value}"))
+				.StartFrom(titles, t => [Request.Get<TitlePage>("https://cards.test/all")], o => o.Named("all").Streaming());
+		});
+
+		var feeds = pipeline.Steps.OfType<FeedStep>().ToList();
+		Assert.Equal(["cards<-TitleProcessor", "all"], feeds.Select(f => f.Name));
+		Assert.All(feeds, f => Assert.Equal("cards", f.Site));
+		Assert.Equal([false, true], feeds.Select(f => f.Streaming));
+	}
+
+	[Fact]
+	public void Start_from_the_same_source_twice_needs_a_name()
+		=> Assert.Throws<InvalidOperationException>(() => Build(p =>
+		{
+			var titles = p.Site("shop").Process<TitleProcessor, Title>();
+			p.Site("cards")
+				.StartFrom(titles, t => Request.Get<TitlePage>("https://cards.test/a"))
+				.StartFrom(titles, t => Request.Get<TitlePage>("https://cards.test/b"));
+		}));
+
+	[Fact]
+	public void A_site_fed_by_its_own_steps_is_a_cycle()
+	{
+		var error = Assert.Throws<InvalidOperationException>(() => Build(p =>
+		{
+			var cards = p.Site("cards");
+			var titles = cards.Process<TitleProcessor, Title>();
+			cards.StartFrom(titles, t => Request.Get<TitlePage>("https://cards.test/a"));
+		}));
+
+		Assert.Contains("cards -> TitleProcessor -> cards<-TitleProcessor -> cards", error.Message, StringComparison.Ordinal);
+	}
+
+	[Fact]
+	public void Start_from_takes_steps_of_its_own_pipeline_only()
+	{
+		PipelineStage<Title>? foreign = null;
+		new KumoBuilder().AddPipeline("other", p => foreign = p.Site("shop").Process<TitleProcessor, Title>()).Build();
+
+		Assert.Throws<ArgumentException>(() => Build(p => p.Site("cards").StartFrom(foreign!, t => Request.Get<TitlePage>("https://cards.test/a"))));
+	}
+
+	[Fact]
 	public void Registered_types_are_in_the_registry()
 	{
 		var builder = new KumoBuilder().AddPipeline("test", p => p.Site("shop")).RegisterType<Unused>();

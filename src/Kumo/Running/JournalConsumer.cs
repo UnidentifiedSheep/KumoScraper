@@ -63,6 +63,23 @@ internal abstract partial class JournalConsumer : IAsyncDisposable
 
 	public ValueTask DisposeAsync() => _owned.DisposeIfDisposableAsync();
 
+	/// <summary>The requests and the offset in one transaction.</summary>
+	protected async Task EnqueueAsync(
+		Guid runId,
+		string site,
+		JournalEntry entry,
+		IReadOnlyList<NewRequest> requests,
+		CancellationToken cancellationToken)
+	{
+		var transaction = await Context.Store.BeginAsync(runId, cancellationToken).ConfigureAwait(false);
+		await using (transaction.ConfigureAwait(false))
+		{
+			await transaction.EnqueueAsync(site, requests, cancellationToken).ConfigureAwait(false);
+			await CommitOffsetAsync(transaction, entry, cancellationToken).ConfigureAwait(false);
+			await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
+		}
+	}
+
 	protected abstract Task ConsumeAsync(Guid runId, JournalEntry entry, CancellationToken cancellationToken);
 
 	protected Task CommitOffsetAsync(IKumoTransaction transaction, JournalEntry entry, CancellationToken cancellationToken)

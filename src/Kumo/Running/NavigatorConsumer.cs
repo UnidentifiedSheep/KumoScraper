@@ -21,12 +21,6 @@ internal sealed class NavigatorConsumer<TPage>(NavigateStep step, IProcessor<TPa
 			.Select(r => new NewRequest(r, From(entry)))
 			.ToList();
 
-		var transaction = await Context.Store.BeginAsync(runId, cancellationToken).ConfigureAwait(false);
-		await using (transaction.ConfigureAwait(false))
-		{
-			await transaction.EnqueueAsync(Step.Source.Site!, queued, cancellationToken).ConfigureAwait(false);
-			await CommitOffsetAsync(transaction, entry, cancellationToken).ConfigureAwait(false);
-			await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
-		}
+		await EnqueueAsync(runId, Step.Source.Site!, entry, queued, cancellationToken).ConfigureAwait(false);
 	}
 }
