@@ -4,5 +4,5 @@ namespace Kumo.Abstractions.Http;
 public interface IFetcher
 {
 	/// <summary>Any HTTP status is a response; network errors and timeouts throw.</summary>
-	Task<Response> FetchAsync(Request request, CancellationToken cancellationToken);
+	Task<Response> FetchAsync(Request request, FetchContext context, CancellationToken cancellationToken);
 }

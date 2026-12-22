@@ -4,14 +4,17 @@ namespace Kumo.Fetching;
 
 public sealed class HttpFetcher(HttpClient client, SiteOptions options, TimeProvider time) : IFetcher
 {
-	public async Task<Response> FetchAsync(Request request, CancellationToken cancellationToken)
+	public async Task<Response> FetchAsync(Request request, FetchContext context, CancellationToken cancellationToken)
 	{
 		ArgumentNullException.ThrowIfNull(request);
+		ArgumentNullException.ThrowIfNull(context);
 
 		if (!request.Url.IsAbsoluteUri)
 			throw new ArgumentException($"'{request.Url}' is relative; resolve it before fetching.", nameof(request));
 
-		using var message = CreateMessage(request);
+		// Set inside this async method, so it holds for this attempt only.
+		ContextProxy.Current = context.Proxy;
+		using var message = CreateMessage(request, context.UserAgent);
 		using var timeout = new CancellationTokenSource(options.Timeout, time);
 		using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, timeout.Token);
 
@@ -39,12 +42,15 @@ public sealed class HttpFetcher(HttpClient client, SiteOptions options, TimeProv
 		}
 	}
 
-	private HttpRequestMessage CreateMessage(Request request)
+	private HttpRequestMessage CreateMessage(Request request, string? userAgent)
 	{
 		var message = new HttpRequestMessage(new HttpMethod(request.Method), request.Url);
 		var headers = new Dictionary<string, string>(options.Headers, StringComparer.OrdinalIgnoreCase);
 		foreach (var (name, value) in request.Headers ?? new Dictionary<string, string>())
 			headers[name] = value;
+
+		if (userAgent is not null)
+			headers.TryAdd("User-Agent", userAgent);
 
 		if (!request.Body.IsEmpty)
 			message.Content = new ReadOnlyMemoryContent(request.Body);

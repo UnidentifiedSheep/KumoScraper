@@ -1,6 +1,7 @@
 using System.Net;
 using Kumo.Abstractions.Http;
 using Kumo.Abstractions.Pages;
+using Kumo.Rotation;
 
 namespace Kumo.Fetching;
 
@@ -54,6 +55,19 @@ public sealed class SiteOptions
 
 	public Type RetryStrategy { get; private set; } = typeof(ExponentialRetryStrategy);
 
+	/// <summary>None: requests go direct.</summary>
+	public Type? ProxyProvider { get; private set; }
+
+	public string? ProxyFile { get; private set; }
+
+	/// <summary>How long a proxy that was blocked or gave no response stays out of the rotation.</summary>
+	public TimeSpan ProxyRest { get; set; } = TimeSpan.FromMinutes(5);
+
+	/// <summary>None: only a User-Agent from the headers is sent.</summary>
+	public Type? UserAgentProvider { get; private set; }
+
+	public string? UserAgentFile { get; private set; }
+
 	/// <summary>Empty means <see cref="DefaultResponseClassifier"/> alone.</summary>
 	public IReadOnlyList<Type> Classifiers => _classifiers;
 
@@ -91,6 +105,34 @@ public sealed class SiteOptions
 	public SiteOptions SetRetryStrategy<TStrategy>() where TStrategy : class, IRetryStrategy
 	{
 		RetryStrategy = typeof(TStrategy);
+		return this;
+	}
+
+	/// <summary>Proxies by turns from a JSON file of objects with address, user and password; read when a run starts.</summary>
+	public SiteOptions SetProxies(string file)
+	{
+		ArgumentException.ThrowIfNullOrWhiteSpace(file);
+		ProxyFile = file;
+		return SetProxyProvider<RotatingProxyProvider>();
+	}
+
+	public SiteOptions SetProxyProvider<TProvider>() where TProvider : class, IProxyProvider
+	{
+		ProxyProvider = typeof(TProvider);
+		return this;
+	}
+
+	/// <summary>User agents by turns from a JSON array of strings; a User-Agent header of the site or request wins.</summary>
+	public SiteOptions SetUserAgents(string file)
+	{
+		ArgumentException.ThrowIfNullOrWhiteSpace(file);
+		UserAgentFile = file;
+		return SetUserAgentProvider<RotatingUserAgentProvider>();
+	}
+
+	public SiteOptions SetUserAgentProvider<TProvider>() where TProvider : class, IUserAgentProvider
+	{
+		UserAgentProvider = typeof(TProvider);
 		return this;
 	}
 

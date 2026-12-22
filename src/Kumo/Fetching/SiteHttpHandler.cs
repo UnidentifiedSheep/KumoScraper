@@ -16,6 +16,8 @@ public static class SiteHttpHandler
 			UseCookies = options.Cookies,
 			CookieContainer = options.CookieContainer,
 			PooledConnectionLifetime = TimeSpan.FromMinutes(5),
+			Proxy = new ContextProxy(),
+			UseProxy = true,
 		};
 	}
 }

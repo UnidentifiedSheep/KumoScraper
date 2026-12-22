@@ -12,12 +12,15 @@ internal sealed class FetchAttempt(
 	IRetryStrategy retries,
 	VerdictDispatcher verdicts,
 	IKumoStore store,
-	TimeProvider time)
+	TimeProvider time,
+	IProxyProvider? proxies = null,
+	IUserAgentProvider? agents = null)
 {
 	public async Task RunAsync(Guid runId, QueuedRequest queued, CancellationToken cancellationToken)
 	{
 		Response? response = null;
 		Exception? error = null;
+		Proxy? proxy;
 
 		using (await limiter.AcquireAsync(queued.Request, cancellationToken).ConfigureAwait(false))
 		{
@@ -29,9 +32,11 @@ internal sealed class FetchAttempt(
 				return;
 			}
 
+			proxy = proxies is null ? null : await proxies.GetProxyAsync(queued.Request, cancellationToken).ConfigureAwait(false);
+			var agent = agents is null ? null : await agents.GetUserAgentAsync(queued.Request, cancellationToken).ConfigureAwait(false);
 			try
 			{
-				response = await fetcher.FetchAsync(queued.Request, cancellationToken).ConfigureAwait(false);
+				response = await fetcher.FetchAsync(queued.Request, new FetchContext(proxy, agent), cancellationToken).ConfigureAwait(false);
 			}
 			catch (Exception e) when (e is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
 			{
@@ -41,6 +46,8 @@ internal sealed class FetchAttempt(
 
 		var verdict = ResponseClassifiers.Run(classifiers, queued.Request, response, error);
 		limiter.Report(queued.Request, verdict);
+		if (proxy is not null)
+			proxies!.Report(proxy, new FetchOutcome(queued.Request, response, error, verdict));
 
 		await verdicts.HandleAsync(new Attempt(runId, queued, response, verdict, retries), cancellationToken).ConfigureAwait(false);
 	}

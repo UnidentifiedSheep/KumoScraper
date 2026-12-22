@@ -35,7 +35,9 @@ internal sealed partial class SiteFetcher : IAsyncDisposable
 		TimeProvider time,
 		ILogger<SiteFetcher>? logger = null,
 		IReadOnlyList<object>? owned = null,
-		FailurePolicy? failures = null)
+		FailurePolicy? failures = null,
+		IProxyProvider? proxies = null,
+		IUserAgentProvider? agents = null)
 	{
 		ArgumentNullException.ThrowIfNull(site);
 
@@ -45,7 +47,7 @@ internal sealed partial class SiteFetcher : IAsyncDisposable
 		_owned = owned ?? [];
 		_time = time;
 		_failures = failures ?? new FailurePolicy(new DefaultKumoExceptionHandler(), store, "", _logger);
-		_attempt = new FetchAttempt(site, fetcher, classifiers, limiter, retries, verdicts, store, time);
+		_attempt = new FetchAttempt(site, fetcher, classifiers, limiter, retries, verdicts, store, time, proxies, agents);
 		_pool = new WorkerPool<QueuedRequest>(site.MaxConcurrency, site.PollInterval, time);
 	}
 

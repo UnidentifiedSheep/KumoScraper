@@ -92,7 +92,7 @@ internal sealed partial class RunExecution
 		if (!_mode.Offline)
 		{
 			foreach (var site in _plan.Sites)
-				_fetchers.Add(await SiteFetcherFactory.CreateAsync(_services.Services, _plan.Name, site, _failures).ConfigureAwait(false));
+				_fetchers.Add(await SiteFetcherFactory.CreateAsync(_services.Services, _plan.Name, site, _failures, cancellationToken).ConfigureAwait(false));
 		}
 
 		var stages = new StageTracker(_plan);

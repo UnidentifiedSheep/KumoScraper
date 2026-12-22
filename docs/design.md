@@ -178,8 +178,19 @@ Kumo.Storage.Postgres — провайдер Postgres
   и пауза хоста (капча, 403 как ограничение скорости); `Reject(reason)` — soft 404; `Fail(reason)` —
   постоянная ошибка.
 - **`Set` — замена, `Use` — цепочка.** У сайта один fetcher, один лимитер, одна стратегия повторов,
-  один прокси-провайдер и один провайдер User-Agent (`SetFetcher`, `SetLimiter`, `SetRetryStrategy`;
-  *план:* `SetProxyProvider`, `SetUserAgentProvider`); классификаторов — цепочка (`UseClassifier`).
+  один прокси-провайдер и один провайдер User-Agent (`SetFetcher`, `SetLimiter`, `SetRetryStrategy`,
+  `SetProxyProvider`, `SetUserAgentProvider`); классификаторов — цепочка (`UseClassifier`).
+- **Прокси и User-Agent:** `s.SetProxies("proxies.json")` / `s.SetUserAgents("agents.json")` — ротация по умолчанию
+  из JSON (прокси — массив объектов `{ "address", "user", "password" }`, адрес http/https/socks4/socks4a/socks5;
+  агенты — массив строк). Список читается при старте run'а (ошибка в файле — run `Failed` сразу), каждый run
+  перечитывает файл. Свой провайдер — `SetProxyProvider<T>()` / `SetUserAgentProvider<T>()` (`IProxyProvider`,
+  `IUserAgentProvider`; `InitializeAsync` при старте run'а). Свой источник списка для провайдера по умолчанию —
+  `IProxyLoader<RotatingProxyProvider>` / `IUserAgentLoader<RotatingUserAgentProvider>` в DI. Основа — `Rotation<T>`:
+  по кругу, элемент можно отстранить на время; если отстранены все, выдаётся тот, кто вернётся раньше.
+  Прокси, который получил `Blocked` или не дал ответа вовсе, отстраняется на `ProxyRest` (5 мин):
+  `IProxyProvider.Report(proxy, outcome)` получает итог каждой попытки. Выбор попадает в fetcher явно
+  (`FetchContext`); `HttpFetcher` ставит прокси своему обработчику на эту попытку и User-Agent, если его нет
+  в заголовках запроса или сайта. Пауза хоста на `Blocked` у лимитера пока общая для всех прокси.
   Компоненты сайта создаются из DI; если конструктор принимает `SiteOptions`, получает настройки
   своего сайта.
 - **Лимитер** (`IRequestLimiter`, `site.SetLimiter<T>()`) — singleton по типу, общий для всех сайтов и очередей, которые его указали;
@@ -444,8 +455,8 @@ services.AddKumo(k => k
         var site = p.Site("site", s => s
             .Start<CatalogPage>("https://site.com/catalog")
             .SetLimiter<SiteComLimiter>()
-            .SetProxyProvider<MyProxies>()                          // план
-            .SetUserAgentProvider<MyAgents>()                       // план
+            .SetProxies("proxies.json")                             // или SetProxyProvider<MyProxies>()
+            .SetUserAgents("agents.json")
             .UseClassifier<DefaultResponseClassifier>()
             .UseClassifier<ForbiddenIsRateLimit>()
             .UseClassifier<CaptchaDetector>()

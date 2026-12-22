@@ -57,7 +57,7 @@ public sealed class SiteOptionsTests
 
 	private sealed class OtherFetcher : IFetcher
 	{
-		public Task<Response> FetchAsync(Request request, CancellationToken cancellationToken) => throw new NotSupportedException();
+		public Task<Response> FetchAsync(Request request, FetchContext context, CancellationToken cancellationToken) => throw new NotSupportedException();
 	}
 
 	private sealed class OtherLimiter : IRequestLimiter
