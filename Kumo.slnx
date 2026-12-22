@@ -1,9 +1,16 @@
 <Solution>
+  <Folder Name="/Storages/">
+    <Project Path="src/Storages/Contracts.Tests/Kumo.Storage.Contracts.Tests.csproj" />
+    <Project Path="src/Storages/EntityFramework/Kumo.Storage.EntityFramework.csproj" />
+    <Project Path="src/Storages/Sqlite/Kumo.Storage.Sqlite.csproj" />
+    <Project Path="src/Storages/Sqlite.Tests/Kumo.Storage.Sqlite.Tests.csproj" />
+    <Project Path="src/Storages/Postgres/Kumo.Storage.Postgres.csproj" />
+    <Project Path="src/Storages/Postgres.Tests/Kumo.Storage.Postgres.Tests.csproj" />
+  </Folder>
   <Project Path="src/Kumo.Abstractions/Kumo.Abstractions.csproj" />
   <Project Path="src/Kumo/Kumo.csproj" />
-  <Project Path="src/Kumo.Postgres/Kumo.Postgres.csproj" />
+  <Project Path="src/Kumo.Tests.Base/Kumo.Tests.Base.csproj" />
   <Project Path="src/Kumo.Tests/Kumo.Tests.csproj" />
-  <Project Path="src/Kumo.Postgres.Tests/Kumo.Postgres.Tests.csproj" />
   <Project Path="src/Kumo.Samples.Shop/Kumo.Samples.Shop.csproj" />
   <Project Path="src/Kumo.Samples.Shop.Tests/Kumo.Samples.Shop.Tests.csproj" />
 </Solution>

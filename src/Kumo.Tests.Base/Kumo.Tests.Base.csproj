@@ -1,0 +1,8 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <Description>Helpers for testing Kumo pages, navigators and processors without network.</Description>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Kumo.Abstractions/Kumo.Abstractions.csproj" />
+  </ItemGroup>
+</Project>

@@ -1,0 +1,205 @@
+using Kumo.Abstractions.Serialization;
+using Kumo.Abstractions.Storage;
+using Kumo.Storage.EntityFramework.Entities;
+using Microsoft.EntityFrameworkCore;
+
+namespace Kumo.Storage.EntityFramework;
+
+public sealed class EfKumoStore(
+	IDbContextFactory<KumoDbContext> contexts,
+	IKumoStorageDialect dialect,
+	TypeRegistry types,
+	TimeProvider time) : IKumoStore
+{
+	private readonly RequestSerializer _requests = new(types);
+
+	public Task<RunInfo> CreateRunAsync(string pipeline, CancellationToken cancellationToken)
+	{
+		var run = new RunEntity(pipeline, time.GetUtcNow());
+
+		return UseAsync(async context =>
+		{
+			context.Runs.Add(run);
+			await context.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
+			return run.ToInfo();
+		}, cancellationToken);
+	}
+
+	public Task<RunInfo?> GetRunAsync(Guid runId, CancellationToken cancellationToken)
+		=> UseAsync(async context =>
+			(await context.Runs.AsNoTracking().FirstOrDefaultAsync(r => r.Id == runId, cancellationToken).ConfigureAwait(false))
+				?.ToInfo(),
+			cancellationToken);
+
+	public Task<RunInfo?> FindUnfinishedRunAsync(string pipeline, CancellationToken cancellationToken)
+		=> UseAsync(async context =>
+			(await context.Runs
+				.AsNoTracking()
+				.Where(r => r.Pipeline == pipeline && r.Status == RunStatus.Running)
+				.OrderByDescending(r => r.StartedAt)
+				.FirstOrDefaultAsync(cancellationToken)
+				.ConfigureAwait(false))
+				?.ToInfo(),
+			cancellationToken);
+
+	public Task<IReadOnlyList<RunInfo>> ListRunsAsync(string pipeline, CancellationToken cancellationToken)
+		=> UseAsync<IReadOnlyList<RunInfo>>(async context =>
+			[
+				.. (await context.Runs
+					.AsNoTracking()
+					.Where(r => r.Pipeline == pipeline)
+					.OrderByDescending(r => r.StartedAt)
+					.ToListAsync(cancellationToken)
+					.ConfigureAwait(false))
+					.Select(r => r.ToInfo()),
+			],
+			cancellationToken);
+
+	public Task SetRunStatusAsync(Guid runId, RunStatus status, CancellationToken cancellationToken)
+	{
+		var finishedAt = RunEntity.FinishedAtFor(status, time.GetUtcNow());
+
+		return UpdateRunAsync(
+			runId,
+			runs => runs.ExecuteUpdateAsync(
+				s => s.SetProperty(r => r.Status, status).SetProperty(r => r.FinishedAt, finishedAt),
+				cancellationToken),
+			cancellationToken);
+	}
+
+	public Task SetPinnedAsync(Guid runId, bool pinned, CancellationToken cancellationToken)
+		=> UpdateRunAsync(
+			runId,
+			runs => runs.ExecuteUpdateAsync(s => s.SetProperty(r => r.Pinned, pinned), cancellationToken),
+			cancellationToken);
+
+	public Task DeleteRunAsync(Guid runId, CancellationToken cancellationToken)
+		=> UseAsync(async context =>
+		{
+			await context.Runs.Where(r => r.Id == runId).ExecuteDeleteAsync(cancellationToken).ConfigureAwait(false);
+			await dialect.AfterDeleteAsync(context, cancellationToken).ConfigureAwait(false);
+			return 0;
+		}, cancellationToken);
+
+	public Task<IReadOnlyList<QueuedRequest>> LeaseAsync(
+		Guid runId,
+		string site,
+		int max,
+		TimeSpan leaseFor,
+		CancellationToken cancellationToken)
+	{
+		ArgumentOutOfRangeException.ThrowIfNegativeOrZero(max);
+
+		var now = time.GetUtcNow().UtcTicks;
+
+		return UseAsync<IReadOnlyList<QueuedRequest>>(async context =>
+			[
+				.. (await Queue.LeaseAsync(context, runId, site, max, now, now + leaseFor.Ticks, cancellationToken).ConfigureAwait(false))
+					.Select(r => r.ToQueued(_requests)),
+			],
+			cancellationToken);
+	}
+
+	public Task<QueueCounts> CountAsync(Guid runId, string site, CancellationToken cancellationToken)
+		=> UseAsync(async context =>
+		{
+			var counts = await context.Requests
+				.Where(r => r.RunId == runId && r.Site == site)
+				.GroupBy(r => r.Status)
+				.Select(g => new { Status = g.Key, Count = g.Count() })
+				.ToDictionaryAsync(g => g.Status, g => g.Count, cancellationToken)
+				.ConfigureAwait(false);
+
+			int Count(RequestStatus status) => counts.GetValueOrDefault(status);
+
+			return new QueueCounts(
+				Count(RequestStatus.Pending),
+				Count(RequestStatus.Leased),
+				Count(RequestStatus.Done),
+				Count(RequestStatus.Rejected),
+				Count(RequestStatus.Failed));
+		}, cancellationToken);
+
+	public Task<IReadOnlyList<JournalEntry>> ReadAsync(
+		Guid runId,
+		string stage,
+		long afterSeq,
+		int limit,
+		Partition partition,
+		CancellationToken cancellationToken)
+	{
+		ArgumentOutOfRangeException.ThrowIfNegativeOrZero(limit);
+
+		return UseAsync<IReadOnlyList<JournalEntry>>(async context =>
+			[
+				.. (await context.StageItems
+					.AsNoTracking()
+					.Where(i => i.RunId == runId && i.Stage == stage && i.Seq > afterSeq)
+					.Where(i => i.Seq % partition.Count == partition.Index)
+					.OrderBy(i => i.Seq)
+					.Take(limit)
+					.ToListAsync(cancellationToken)
+					.ConfigureAwait(false))
+					.Select(i => i.ToEntry()),
+			],
+			cancellationToken);
+	}
+
+	public Task<long> LastSeqAsync(Guid runId, string stage, CancellationToken cancellationToken)
+		=> UseAsync(async context => await context.StageItems
+			.Where(i => i.RunId == runId && i.Stage == stage)
+			.MaxAsync(i => (long?)i.Seq, cancellationToken)
+			.ConfigureAwait(false) ?? 0,
+			cancellationToken);
+
+	public Task<long> GetOffsetAsync(Guid runId, string consumer, int partition, CancellationToken cancellationToken)
+		=> UseAsync(async context => await context.StageOffsets
+			.Where(o => o.RunId == runId && o.Consumer == consumer && o.Partition == partition)
+			.Select(o => (long?)o.LastSeq)
+			.FirstOrDefaultAsync(cancellationToken)
+			.ConfigureAwait(false) ?? 0,
+			cancellationToken);
+
+	/// <remarks>An unknown run is reported by the database (foreign key) on the first write.</remarks>
+	public async Task<IKumoTransaction> BeginAsync(Guid runId, CancellationToken cancellationToken)
+	{
+		var access = await dialect.AcquireAsync(cancellationToken).ConfigureAwait(false);
+		KumoDbContext? context = null;
+		try
+		{
+			context = await contexts.CreateDbContextAsync(cancellationToken).ConfigureAwait(false);
+			var transaction = await context.Database.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
+			return new EfKumoTransaction(access, context, transaction, runId, _requests, time);
+		}
+		catch
+		{
+			if (context is not null)
+				await context.DisposeAsync().ConfigureAwait(false);
+
+			access.Dispose();
+			throw;
+		}
+	}
+
+	private async Task UpdateRunAsync(
+		Guid runId,
+		Func<IQueryable<RunEntity>, Task<int>> update,
+		CancellationToken cancellationToken)
+	{
+		var updated = await UseAsync(context => update(context.Runs.Where(r => r.Id == runId)), cancellationToken)
+			.ConfigureAwait(false);
+
+		if (updated == 0)
+			throw new InvalidOperationException($"Run '{runId}' does not exist.");
+	}
+
+	private async Task<T> UseAsync<T>(Func<KumoDbContext, Task<T>> action, CancellationToken cancellationToken)
+	{
+		using (await dialect.AcquireAsync(cancellationToken).ConfigureAwait(false))
+		{
+			var context = await contexts.CreateDbContextAsync(cancellationToken).ConfigureAwait(false);
+			await using (context.ConfigureAwait(false))
+				return await action(context).ConfigureAwait(false);
+		}
+	}
+}

@@ -31,13 +31,16 @@
 ```
 Kumo.Abstractions   — контракты без внешних зависимостей: Request, Response, Page, Page<TDocument>,
                       IPageParser<T>, IProcessor, ISink, интерфейсы хранилища и загрузки
-Kumo                — движок, пайплайн, runner, загрузчик, лимитеры, in-memory хранилище,
-                      форматы страниц: HtmlPage (AngleSharp), JsonPage<T>/JsonPage (System.Text.Json),
-                      тестовые хелперы (Kumo.Testing)
-Kumo.Postgres       — хранилище на Postgres (зависит только от абстракций)
+Kumo                — движок, пайплайн, runner, загрузчик, лимитеры,
+                      форматы страниц: HtmlPage (AngleSharp), JsonPage<T>/JsonPage (System.Text.Json)
+Kumo.Tests.Base     — хелперы для тестов страниц, навигаторов и процессоров без сети (Page.FromFile и т.п.)
+Kumo.Storage.EntityFramework — общая реализация хранилища на EF Core: KumoDbContext, EfKumoStore, EfRawStore
+Kumo.Storage.Sqlite   — провайдер SQLite: в памяти (тесты, разовые запуски) или в файле (одна нода без Postgres)
+Kumo.Storage.Postgres — провайдер Postgres
 ```
 
-Весь код, тесты и сэмплы лежат в `src/`.
+Хранилища зависят только от абстракций. Весь код, тесты и сэмплы лежат в `src/`;
+хранилища и их тесты — в `src/Storages/` (в решении — папка `Storages`).
 
 ## Роли
 
@@ -120,18 +123,69 @@ Kumo.Postgres       — хранилище на Postgres (зависит тол�
 
 ## Хранение
 
-```
-Postgres:
-  runs            (run_id, pipeline, status, started_at, pinned)
-  stages          (run_id, stage, status, parallelism)
-  requests        (run_id, site, page_type, fingerprint, status, attempts, priority, parent_id, ...)
-                                                                         -- очереди сайтов
-  stage_items     (run_id, stage, seq, type, payload jsonb, parent_id)  -- журналы (страницы и данные)
-  stage_offsets   (run_id, consumer, partition, last_seq)               -- позиции
+Контракты в `Kumo.Abstractions.Storage`: `IKumoStore` (run'ы, очереди, журналы, позиции),
+`IKumoTransaction`, `IRawStore`. Реализация одна — на EF Core (`Kumo.Storage.EntityFramework`):
+`EfKumoStore`, `EfRawStore`, `KumoDbContext`. Всё через DI: контексты — `IDbContextFactory<KumoDbContext>`
+с пулом, различия баз — `IKumoStorageDialect` (доступ по очереди, действия до миграций и после удаления).
+Провайдер регистрирует их сам: `services.AddKumoSqlite(configuration)` (строка `ConnectionStrings:Kumo`,
+`Data Source=:memory:` — в памяти), `AddKumoSqlite("kumo.db")`, `AddKumoSqliteInMemory()`,
+`AddKumoSqliteConnectionString(...)`,
+Postgres — на этапе 5 (`NpgsqlDataSource`). Схема — миграции EF в проекте провайдера (`dotnet ef`,
+локальный инструмент в `dotnet-tools.json`), применяются явно при старте: `await services.MigrateKumoAsync()`.
+Время берётся из `TimeProvider` в контейнере. Общие контрактные тесты
+(`KumoStoreContract`, `RawStoreContract`) — в `Kumo.Storage.Contracts.Tests`, их наследует тестовый
+проект каждого провайдера.
 
-Raw store (файлы / S3):
-  тела ответов со сжатием; ссылка на них хранится в stage_items
 ```
+Runs          (Id, Pipeline, Status, StartedAt, FinishedAt, Pinned)
+Requests      (Id, RunId, Site, Request, Fingerprint, Priority, Status, Attempts,
+               NextAttemptAt, LeasedUntil, ParentStage, ParentSeq, LastError)    -- очереди сайтов
+StageItems    (RunId, Stage, Seq, Type, Payload, ParentStage, ParentSeq)         -- журналы
+StageOffsets  (RunId, Consumer, Partition, LastSeq)                              -- позиции
+RawBodies     (Key, RunId, Body)                                                 -- тела ответов (brotli)
+```
+Время хранится в UTC-тиках (`long`): сравнивается и сортируется одинаково во всех провайдерах.
+
+- **Очередь:** `Pending → Leased → Done | Rejected | Failed`; `Retry` возвращает в `Pending`
+  с `next_attempt_at`. Выдача — по приоритету, затем FIFO. **Аренда с истечением:** если процесс умер,
+  его запросы сами вернутся в очередь, когда аренда истечёт — отдельный «сброс при Resume» не нужен,
+  и это же работает для нескольких нод.
+- **Дедупликация** по отпечатку в пределах `(run, site)`: метод + нормализованный URL (схема и хост
+  в нижнем регистре, без порта по умолчанию и фрагмента, параметры query отсортированы) + тип страницы +
+  тело. В очередь попадают только абсолютные URL: относительные разрешаются от родительской страницы.
+- **Журналы:** у каждого этапа свой, `seq` с 1. Страницы сайта лежат в журнале своего типа
+  (`<site>:<PageType>`), поэтому процессор читает только свои страницы без фильтрации.
+  Родитель — `EntryRef(stage, seq)`, он может быть в другом журнале (карточка → листинг).
+- **Транзакции:** выход процессора, запросы навигатора, завершение запроса и сдвиг позиции —
+  всё в одной транзакции; без `Commit` ничего не меняется. Неуспешная транзакция не оставляет
+  частичных изменений.
+- **Имена типов** в журнале и очереди: `[KumoType("shop.product")]` или полное имя типа.
+  Переименовал класс — поставь атрибут со старым именем, и старые run'ы читаются.
+- **`TypeRegistry` собирается при старте и не меняется** (`FrozenDictionary` в обе стороны): типы страниц
+  и данных берутся из пайплайна (`Start<T>`, входы и выходы процессоров и навигаторов), плюс все конкретные
+  наследники `Page` из тех же сборок (страницы, которые только сохраняются, в сигнатурах не видны),
+  плюс явное `RegisterType<T>()`. Конфликт имён — ошибка при сборке пайплайна; незарегистрированный тип —
+  понятная ошибка при добавлении в очередь, до записи.
+- **Тела ответов в той же базе**, сжатые brotli, привязаны к run'у внешним ключом: удаление run'а
+  одним `DELETE` удаляет и очередь, и журналы, и позиции, и тела.
+  Закреплённые run'ы (`pinned`) политика хранения не трогает. SQLite создаётся с
+  `auto_vacuum = INCREMENTAL`, чтобы файл уменьшался после удаления. Для больших объёмов в Postgres
+  (~80 ГБ/мес) `IRawStore` можно заменить на внешнее хранилище (S3) без изменений в ядре.
+- **SQLite:** доступ по очереди (запись в SQLite и так одна), in-memory база живёт на одном соединении;
+  транзакция держит базу от начала до конца, поэтому транзакции должны быть короткими — обработка
+  до транзакции, в ней только запись.
+- **EF + SQL.** EF — схема, миграции и редкие операции (run'ы, чтение, счётчики). Горячие операции —
+  одной SQL-командой через тот же контекст и транзакцию (`Queue`, `Journal`): добавление в очередь
+  (`ON CONFLICT DO NOTHING`), выдача (`UPDATE … RETURNING`), запись в журнал (`MAX(seq) + 1`),
+  позиция (`ON CONFLICT DO UPDATE`). Идентификаторы в кавычках — SQL общий для SQLite и Postgres.
+- **Сущности** — внутренние модели строк с приватными сеттерами и конструкторами; правила переходов
+  запроса собраны в `Queue`, а не разбросаны по коду.
+- **Выдача без сканирования:** истёкшие аренды возвращаются в `Pending` отдельной командой, выдача берёт
+  только `Pending`; индекс `(RunId, Site, Status, Priority DESC, Id)` совпадает с порядком выдачи.
+  Условие с `OR` (ожидает или аренда истекла) заставляло базу читать всю очередь сайта.
+- **Пропускная способность** (SQLite в файле): запись в журнал + позиция ~7–9 тыс. транзакций/с,
+  добавление в очередь ~12 тыс./с, выдача + завершение ~2.3 тыс./с. Это на порядки больше скорости обхода;
+  при перепарсинге движок может писать пачками (до N элементов или T мс на транзакцию) с теми же гарантиями.
 
 `LISTEN/NOTIFY` (или Channel внутри процесса) служит только сигналом «появились данные».
 Сами данные всегда читаются из БД.
@@ -250,9 +304,9 @@ public class MyAgents  : IUserAgentProvider { ... }
 ### Конфигурация и пайплайн
 
 ```csharp
+services.AddKumoPostgres(configuration);      // или AddKumoSqlite(configuration) / AddKumoSqlite("kumo.db") / AddKumoSqliteInMemory()
+
 services.AddKumo(k => k
-    .UsePostgres(connectionString)
-    .UseRawStore("/data/raw")
     .Retention(r => r.KeepLastRuns(10).KeepFor(TimeSpan.FromDays(30)))
 
     .AddPipeline("autoparts", p =>
@@ -299,6 +353,7 @@ services.AddKumo(k => k
 ### Запуск
 
 ```csharp
+await app.Services.MigrateKumoAsync();                             // схема хранилища, один раз при старте
 var runner = app.Services.GetRequiredService<IKumoRunner>();
 
 var runId = await runner.StartAsync("autoparts");                  // новый run
@@ -310,7 +365,7 @@ await runner.PinAsync(runId);                                      // не уд�
 ### Тесты без сети и БД
 
 ```csharp
-using Kumo.Testing;
+using Kumo.Tests.Base;
 
 // процессор
 var page = Page.FromFile<ProductPage>("Fixtures/product.html", "https://site.com/p/1");
@@ -341,7 +396,7 @@ Assert.Contains(requests, r => r.PageType == typeof(ProductPage));
 - Внешняя запись в очередь (список артикулов из файла → `Queue<SearchPage>`).
 - Разбивка потоков по ключу (`hash(key) % n`).
 - Смена `Parallelism` внутри run: старые потоки добегают до общей точки, затем новое n.
-- SQLite как второе хранилище.
+- Тела ответов во внешнем хранилище (S3) для Postgres при больших объёмах.
 - **Быстрый разбор HTML.** AngleSharp строит полный DOM: ~0.4 мс и ~300–400 КБ аллокаций на страницу
   в 30 КБ (DOM в 10–15 раз больше HTML). При обходе это не важно, при перепарсинге больших run'ов — важно.
   Оба варианта — отдельные форматы страниц рядом с `HtmlPage`, выбираются для каждого типа страницы:

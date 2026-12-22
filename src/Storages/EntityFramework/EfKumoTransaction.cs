@@ -1,0 +1,130 @@
+using Kumo.Abstractions.Http;
+using Kumo.Abstractions.Serialization;
+using Kumo.Abstractions.Storage;
+using Kumo.Storage.EntityFramework.Entities;
+using Microsoft.EntityFrameworkCore.Storage;
+
+namespace Kumo.Storage.EntityFramework;
+
+/// <summary>Holds the database access from begin to dispose; disposing without commit rolls back.</summary>
+internal sealed class EfKumoTransaction(
+	IDisposable access,
+	KumoDbContext context,
+	IDbContextTransaction transaction,
+	Guid runId,
+	RequestSerializer serializer,
+	TimeProvider time) : IKumoTransaction
+{
+	private bool _isCommitted;
+	private bool _commitFailed;
+	private bool _isDisposed;
+
+	public async Task EnqueueAsync(string site, IEnumerable<NewRequest> requests, CancellationToken cancellationToken)
+	{
+		ArgumentException.ThrowIfNullOrWhiteSpace(site);
+		ArgumentNullException.ThrowIfNull(requests);
+
+		// Everything that can fail (relative URL, unregistered page type) runs before the first write.
+		var now = time.GetUtcNow();
+		var entities = requests
+			.Select(r => new RequestEntity(
+				runId,
+				site,
+				serializer.Serialize(r.Request),
+				RequestFingerprint.Compute(r.Request),
+				r.Request.Priority,
+				now,
+				r.Parent))
+			.ToList();
+
+		foreach (var entity in entities)
+			await Queue.EnqueueAsync(context, entity, cancellationToken).ConfigureAwait(false);
+	}
+
+	public async Task AppendAsync(string stage, IEnumerable<NewJournalEntry> entries, CancellationToken cancellationToken)
+	{
+		ArgumentException.ThrowIfNullOrWhiteSpace(stage);
+		ArgumentNullException.ThrowIfNull(entries);
+
+		var items = entries.Select(e => new StageItemEntity(runId, stage, e)).ToList();
+		foreach (var item in items)
+			await Journal.AppendAsync(context, item, cancellationToken).ConfigureAwait(false);
+	}
+
+	public Task CompleteAsync(long requestId, CancellationToken cancellationToken)
+		=> FinishAsync(requestId, RequestStatus.Done, null, cancellationToken);
+
+	public async Task RetryAsync(long requestId, DateTimeOffset at, string reason, CancellationToken cancellationToken)
+		=> EnsureUpdated(
+			await Queue.RetryAsync(context, runId, requestId, at.UtcTicks, reason, cancellationToken).ConfigureAwait(false),
+			requestId);
+
+	public Task RejectAsync(long requestId, string reason, CancellationToken cancellationToken)
+		=> FinishAsync(requestId, RequestStatus.Rejected, reason, cancellationToken);
+
+	public Task FailAsync(long requestId, string reason, CancellationToken cancellationToken)
+		=> FinishAsync(requestId, RequestStatus.Failed, reason, cancellationToken);
+
+	public Task CommitOffsetAsync(string consumer, int partition, long seq, CancellationToken cancellationToken)
+		=> Journal.CommitOffsetAsync(context, new StageOffsetEntity(runId, consumer, partition, seq), cancellationToken);
+
+	public async Task CommitAsync(CancellationToken cancellationToken)
+	{
+		ObjectDisposedException.ThrowIf(_isDisposed, this);
+
+		try
+		{
+			await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
+			_isCommitted = true;
+		}
+		catch
+		{
+			_commitFailed = true;
+			throw;
+		}
+	}
+
+	public async ValueTask DisposeAsync()
+	{
+		if (_isDisposed)
+			return;
+
+		_isDisposed = true;
+		try
+		{
+			if (!_isCommitted)
+				await RollbackAsync().ConfigureAwait(false);
+
+			await transaction.DisposeAsync().ConfigureAwait(false);
+			await context.DisposeAsync().ConfigureAwait(false);
+		}
+		finally
+		{
+			access.Dispose();
+		}
+	}
+
+	// After a failed commit the transaction may be unusable; its error is the one that matters,
+	// and the database discards the uncommitted work when the transaction is disposed anyway.
+	private async Task RollbackAsync()
+	{
+		try
+		{
+			await transaction.RollbackAsync().ConfigureAwait(false);
+		}
+		catch (Exception) when (_commitFailed)
+		{
+		}
+	}
+
+	private async Task FinishAsync(long requestId, RequestStatus status, string? reason, CancellationToken cancellationToken)
+		=> EnsureUpdated(
+			await Queue.FinishAsync(context, runId, requestId, status, reason, cancellationToken).ConfigureAwait(false),
+			requestId);
+
+	private void EnsureUpdated(int updated, long requestId)
+	{
+		if (updated == 0)
+			throw new InvalidOperationException($"Request {requestId} does not exist in run '{runId}' or is already finished.");
+	}
+}

@@ -2,7 +2,7 @@ using System.Text;
 using Kumo.Abstractions.Http;
 using Kumo.Abstractions.Pages;
 
-namespace Kumo.Testing;
+namespace Kumo.Tests.Base;
 
 /// <summary>Pages built without network, for tests of processors and navigators.</summary>
 public static class TestPages

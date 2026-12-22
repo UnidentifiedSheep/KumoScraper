@@ -1,7 +1,7 @@
 using Kumo.Abstractions.Pages;
 using Kumo.Pages.Html;
 using Kumo.Pages.Json;
-using Kumo.Testing;
+using Kumo.Tests.Base;
 
 namespace Kumo.Tests.Testing;
 

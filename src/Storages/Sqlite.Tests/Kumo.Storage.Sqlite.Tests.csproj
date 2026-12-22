@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <!-- Test names use underscores. -->
+    <NoWarn>$(NoWarn);CA1707</NoWarn>
+  </PropertyGroup>
+  <ItemGroup>
+    <Using Include="Xunit" />
+  </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Extensions.Configuration" />
+    <PackageReference Include="xunit.v3" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Sqlite/Kumo.Storage.Sqlite.csproj" />
+    <ProjectReference Include="../Contracts.Tests/Kumo.Storage.Contracts.Tests.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <Compile Remove="SqliteConfigurationTests.cs" />
+  </ItemGroup>
+</Project>

@@ -1,0 +1,379 @@
+using System.Text;
+using Kumo.Abstractions.Http;
+using Kumo.Abstractions.Pages;
+using Kumo.Abstractions.Serialization;
+using Kumo.Abstractions.Storage;
+using Microsoft.Extensions.Time.Testing;
+
+namespace Kumo.Storage.Contracts.Tests;
+
+/// <summary>Behaviour every <see cref="IKumoStore"/> must have. Inherit and provide the store.</summary>
+public abstract class KumoStoreContract : IAsyncLifetime
+{
+	private static readonly TimeSpan Lease = TimeSpan.FromMinutes(1);
+
+	protected FakeTimeProvider Time { get; } = new(new DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero));
+
+	protected IKumoStore Store { get; private set; } = null!;
+
+	private static CancellationToken Token => TestContext.Current.CancellationToken;
+
+	protected abstract ValueTask<IKumoStore> CreateStoreAsync(TimeProvider time, TypeRegistry types);
+
+	public async ValueTask InitializeAsync() => Store = await CreateStoreAsync(Time, TypeRegistry.Create([typeof(TestPage)]));
+
+	public virtual ValueTask DisposeAsync()
+	{
+		GC.SuppressFinalize(this);
+		return ValueTask.CompletedTask;
+	}
+
+	// Runs
+
+	[Fact]
+	public async Task Run_is_created_running_and_found_as_unfinished()
+	{
+		var run = await Store.CreateRunAsync("shop", Token);
+
+		Assert.Equal(RunStatus.Running, run.Status);
+		Assert.Equal(run, await Store.GetRunAsync(run.Id, Token));
+		Assert.Equal(run.Id, (await Store.FindUnfinishedRunAsync("shop", Token))?.Id);
+		Assert.Null(await Store.FindUnfinishedRunAsync("other", Token));
+	}
+
+	[Fact]
+	public async Task Finished_run_is_not_unfinished_and_has_finish_time()
+	{
+		var run = await Store.CreateRunAsync("shop", Token);
+
+		await Store.SetRunStatusAsync(run.Id, RunStatus.Completed, Token);
+
+		Assert.Null(await Store.FindUnfinishedRunAsync("shop", Token));
+		Assert.Equal(Time.GetUtcNow(), (await Store.GetRunAsync(run.Id, Token))?.FinishedAt);
+	}
+
+	[Fact]
+	public async Task Runs_are_listed_newest_first_with_pin()
+	{
+		var first = await Store.CreateRunAsync("shop", Token);
+		Time.Advance(TimeSpan.FromHours(1));
+		var second = await Store.CreateRunAsync("shop", Token);
+		await Store.CreateRunAsync("other", Token);
+
+		await Store.SetPinnedAsync(first.Id, true, Token);
+
+		var runs = await Store.ListRunsAsync("shop", Token);
+		Assert.Equal([second.Id, first.Id], runs.Select(r => r.Id));
+		Assert.True(runs[1].Pinned);
+	}
+
+	[Fact]
+	public async Task Changing_an_unknown_run_throws()
+	{
+		await Assert.ThrowsAsync<InvalidOperationException>(
+			() => Store.SetRunStatusAsync(Guid.NewGuid(), RunStatus.Completed, Token));
+		await Assert.ThrowsAsync<InvalidOperationException>(() => Store.SetPinnedAsync(Guid.NewGuid(), true, Token));
+	}
+
+	[Fact]
+	public async Task Deleted_run_is_gone()
+	{
+		var run = await Store.CreateRunAsync("shop", Token);
+
+		await Store.DeleteRunAsync(run.Id, Token);
+
+		Assert.Null(await Store.GetRunAsync(run.Id, Token));
+	}
+
+	// Queue
+
+	[Fact]
+	public async Task Enqueue_skips_duplicates_per_site_and_run()
+	{
+		var run = await Store.CreateRunAsync("shop", Token);
+		var other = await Store.CreateRunAsync("shop", Token);
+
+		await Enqueue(run.Id, "shop", Get("https://shop.test/a?x=1&y=2"), Get("https://shop.test/a?y=2&x=1#top"));
+		await Enqueue(run.Id, "shop", Get("https://SHOP.test:443/a?x=1&y=2"));
+		await Enqueue(run.Id, "api", Get("https://shop.test/a?x=1&y=2"));
+		await Enqueue(other.Id, "shop", Get("https://shop.test/a?x=1&y=2"));
+
+		Assert.Equal(1, (await Store.CountAsync(run.Id, "shop", Token)).Pending);
+		Assert.Equal(1, (await Store.CountAsync(run.Id, "api", Token)).Pending);
+		Assert.Equal(1, (await Store.CountAsync(other.Id, "shop", Token)).Pending);
+	}
+
+	[Fact]
+	public async Task Enqueue_keeps_posts_with_different_bodies()
+	{
+		var run = await Store.CreateRunAsync("shop", Token);
+
+		await Enqueue(run.Id, "api", Post("cursor=a"), Post("cursor=b"), Post("cursor=a"));
+
+		Assert.Equal(2, (await Store.CountAsync(run.Id, "api", Token)).Pending);
+	}
+
+	[Fact]
+	public async Task Lease_takes_priority_first_then_fifo()
+	{
+		var run = await Store.CreateRunAsync("shop", Token);
+		await Enqueue(
+			run.Id,
+			"shop",
+			Get("https://shop.test/1"),
+			Get("https://shop.test/2") with { Priority = 10 },
+			Get("https://shop.test/3"));
+
+		var leased = await Store.LeaseAsync(run.Id, "shop", 2, Lease, Token);
+
+		Assert.Equal(["https://shop.test/2", "https://shop.test/1"], leased.Select(r => r.Request.Url.ToString()));
+		Assert.All(leased, r => Assert.Equal(RequestStatus.Leased, r.Status));
+		Assert.All(leased, r => Assert.Equal(1, r.Attempts));
+	}
+
+	[Fact]
+	public async Task Leased_requests_are_not_leased_again_until_the_lease_expires()
+	{
+		var run = await Store.CreateRunAsync("shop", Token);
+		await Enqueue(run.Id, "shop", Get("https://shop.test/1"));
+
+		Assert.Single(await Store.LeaseAsync(run.Id, "shop", 10, Lease, Token));
+		Assert.Empty(await Store.LeaseAsync(run.Id, "shop", 10, Lease, Token));
+
+		Time.Advance(Lease);
+
+		var again = Assert.Single(await Store.LeaseAsync(run.Id, "shop", 10, Lease, Token));
+		Assert.Equal(2, again.Attempts);
+	}
+
+	[Fact]
+	public async Task Lease_keeps_request_data_and_parent()
+	{
+		var run = await Store.CreateRunAsync("shop", Token);
+		var parent = new EntryRef("shop:ListingPage", 7);
+		var request = Post("q=filter") with { Priority = 3 };
+
+		await using (var tx = await Store.BeginAsync(run.Id, Token))
+		{
+			await tx.EnqueueAsync("api", [new NewRequest(request, parent)], Token);
+			await tx.CommitAsync(Token);
+		}
+
+		var leased = Assert.Single(await Store.LeaseAsync(run.Id, "api", 1, Lease, Token));
+		Assert.Equal(parent, leased.Parent);
+		Assert.Equal(typeof(TestPage), leased.Request.PageType);
+		Assert.Equal("POST", leased.Request.Method);
+		Assert.Equal("q=filter", Encoding.UTF8.GetString(leased.Request.Body.Span));
+		Assert.Equal("application/x-www-form-urlencoded", leased.Request.Headers?["Content-Type"]);
+		Assert.Equal(3, leased.Request.Priority);
+	}
+
+	[Fact]
+	public async Task Retry_waits_until_the_given_time()
+	{
+		var run = await Store.CreateRunAsync("shop", Token);
+		await Enqueue(run.Id, "shop", Get("https://shop.test/1"));
+		var leased = Assert.Single(await Store.LeaseAsync(run.Id, "shop", 1, Lease, Token));
+
+		await Do(run.Id, tx => tx.RetryAsync(leased.Id, Time.GetUtcNow().AddMinutes(5), "maintenance", Token));
+
+		Assert.Empty(await Store.LeaseAsync(run.Id, "shop", 1, Lease, Token));
+		Time.Advance(TimeSpan.FromMinutes(5));
+		var again = Assert.Single(await Store.LeaseAsync(run.Id, "shop", 1, Lease, Token));
+		Assert.Equal("maintenance", again.LastError);
+	}
+
+	[Fact]
+	public async Task Finished_requests_are_counted_and_never_leased()
+	{
+		var run = await Store.CreateRunAsync("shop", Token);
+		await Enqueue(
+			run.Id,
+			"shop",
+			Get("https://shop.test/1"),
+			Get("https://shop.test/2"),
+			Get("https://shop.test/3"),
+			Get("https://shop.test/4"));
+		var leased = await Store.LeaseAsync(run.Id, "shop", 3, Lease, Token);
+
+		await Do(run.Id, async tx =>
+		{
+			await tx.CompleteAsync(leased[0].Id, Token);
+			await tx.RejectAsync(leased[1].Id, "soft 404", Token);
+			await tx.FailAsync(leased[2].Id, "timeout", Token);
+		});
+		Time.Advance(Lease);
+
+		Assert.Equal(new QueueCounts(1, 0, 1, 1, 1), await Store.CountAsync(run.Id, "shop", Token));
+		Assert.Equal("https://shop.test/4", Assert.Single(await Store.LeaseAsync(run.Id, "shop", 10, Lease, Token)).Request.Url.ToString());
+		Assert.False((await Store.CountAsync(run.Id, "shop", Token)).IsIdle);
+	}
+
+	[Fact]
+	public async Task Enqueue_rejects_relative_urls()
+	{
+		var run = await Store.CreateRunAsync("shop", Token);
+		await using var tx = await Store.BeginAsync(run.Id, Token);
+
+		await Assert.ThrowsAsync<ArgumentException>(
+			() => tx.EnqueueAsync("shop", [new NewRequest(Request.Get<TestPage>("/relative"))], Token));
+	}
+
+	[Fact]
+	public async Task Enqueue_of_an_unregistered_page_type_writes_nothing()
+	{
+		var run = await Store.CreateRunAsync("shop", Token);
+
+		await Assert.ThrowsAsync<InvalidOperationException>(() => Enqueue(
+			run.Id,
+			"shop",
+			Get("https://shop.test/1"),
+			Request.Get<UnregisteredPage>("https://shop.test/2")));
+
+		Assert.Equal(0, (await Store.CountAsync(run.Id, "shop", Token)).Pending);
+	}
+
+	// Journal and offsets
+
+	[Fact]
+	public async Task Journal_numbers_entries_per_stage_from_one()
+	{
+		var run = await Store.CreateRunAsync("shop", Token);
+
+		await Append(run.Id, "pages", "a", "b", "c");
+		await Append(run.Id, "products", "x");
+
+		Assert.Equal(3, await Store.LastSeqAsync(run.Id, "pages", Token));
+		Assert.Equal(1, await Store.LastSeqAsync(run.Id, "products", Token));
+		Assert.Equal(0, await Store.LastSeqAsync(run.Id, "empty", Token));
+
+		var entries = await Store.ReadAsync(run.Id, "pages", 1, 10, Partition.All, Token);
+		Assert.Equal([2L, 3L], entries.Select(e => e.Seq));
+		Assert.Equal(["b", "c"], entries.Select(e => Encoding.UTF8.GetString(e.Payload.Span)));
+	}
+
+	[Fact]
+	public async Task Journal_reads_by_limit_and_partition()
+	{
+		var run = await Store.CreateRunAsync("shop", Token);
+		await Append(run.Id, "pages", "1", "2", "3", "4", "5", "6");
+
+		var first = await Store.ReadAsync(run.Id, "pages", 0, 2, Partition.All, Token);
+		var odd = await Store.ReadAsync(run.Id, "pages", 0, 10, new Partition(1, 2), Token);
+		var evenAfter2 = await Store.ReadAsync(run.Id, "pages", 2, 10, new Partition(0, 2), Token);
+
+		Assert.Equal([1L, 2L], first.Select(e => e.Seq));
+		Assert.Equal([1L, 3L, 5L], odd.Select(e => e.Seq));
+		Assert.Equal([4L, 6L], evenAfter2.Select(e => e.Seq));
+	}
+
+	[Fact]
+	public async Task Journal_keeps_type_and_parent()
+	{
+		var run = await Store.CreateRunAsync("shop", Token);
+		var parent = new EntryRef("shop:ListingPage", 4);
+
+		await Do(run.Id, tx => tx.AppendAsync("products", [new NewJournalEntry("shop.product", "{}"u8.ToArray(), parent)], Token));
+
+		var entry = Assert.Single(await Store.ReadAsync(run.Id, "products", 0, 10, Partition.All, Token));
+		Assert.Equal("shop.product", entry.Type);
+		Assert.Equal(parent, entry.Parent);
+	}
+
+	[Fact]
+	public async Task Offsets_are_per_consumer_and_partition()
+	{
+		var run = await Store.CreateRunAsync("shop", Token);
+
+		await Do(run.Id, async tx =>
+		{
+			await tx.CommitOffsetAsync("parser", 0, 5, Token);
+			await tx.CommitOffsetAsync("parser", 1, 7, Token);
+		});
+
+		Assert.Equal(5, await Store.GetOffsetAsync(run.Id, "parser", 0, Token));
+		Assert.Equal(7, await Store.GetOffsetAsync(run.Id, "parser", 1, Token));
+		Assert.Equal(0, await Store.GetOffsetAsync(run.Id, "sink", 0, Token));
+	}
+
+	// Transactions
+
+	[Fact]
+	public async Task Transaction_applies_everything_on_commit()
+	{
+		var run = await Store.CreateRunAsync("shop", Token);
+		await Append(run.Id, "pages", "listing");
+
+		await Do(run.Id, async tx =>
+		{
+			await tx.EnqueueAsync("shop", [new NewRequest(Get("https://shop.test/p/1"), new EntryRef("pages", 1))], Token);
+			await tx.AppendAsync("links", [Entry("p/1")], Token);
+			await tx.CommitOffsetAsync("navigator", 0, 1, Token);
+		});
+
+		Assert.Equal(1, (await Store.CountAsync(run.Id, "shop", Token)).Pending);
+		Assert.Equal(1, await Store.LastSeqAsync(run.Id, "links", Token));
+		Assert.Equal(1, await Store.GetOffsetAsync(run.Id, "navigator", 0, Token));
+	}
+
+	[Fact]
+	public async Task Transaction_without_commit_changes_nothing()
+	{
+		var run = await Store.CreateRunAsync("shop", Token);
+
+		await using (var tx = await Store.BeginAsync(run.Id, Token))
+		{
+			await tx.EnqueueAsync("shop", [new NewRequest(Get("https://shop.test/p/1"))], Token);
+			await tx.AppendAsync("links", [Entry("p/1")], Token);
+			await tx.CommitOffsetAsync("navigator", 0, 1, Token);
+		}
+
+		Assert.Equal(0, (await Store.CountAsync(run.Id, "shop", Token)).Pending);
+		Assert.Equal(0, await Store.LastSeqAsync(run.Id, "links", Token));
+		Assert.Equal(0, await Store.GetOffsetAsync(run.Id, "navigator", 0, Token));
+	}
+
+	[Fact]
+	public async Task Failed_commit_changes_nothing()
+	{
+		var run = await Store.CreateRunAsync("shop", Token);
+		await Enqueue(run.Id, "shop", Get("https://shop.test/1"));
+		var leased = Assert.Single(await Store.LeaseAsync(run.Id, "shop", 1, Lease, Token));
+		await Do(run.Id, tx => tx.CompleteAsync(leased.Id, Token));
+
+		await Assert.ThrowsAnyAsync<InvalidOperationException>(() => Do(run.Id, async tx =>
+		{
+			await tx.AppendAsync("pages", [Entry("page")], Token);
+			await tx.CompleteAsync(leased.Id, Token);
+		}));
+
+		Assert.Equal(0, await Store.LastSeqAsync(run.Id, "pages", Token));
+	}
+
+	private static Request Get(string url) => Request.Get<TestPage>(url);
+
+	private static Request Post(string body)
+		=> Request.Post<TestPage>("https://shop.test/api", Encoding.UTF8.GetBytes(body), "application/x-www-form-urlencoded");
+
+	private static NewJournalEntry Entry(string payload) => new("text", Encoding.UTF8.GetBytes(payload));
+
+	private Task Enqueue(Guid runId, string site, params Request[] requests)
+		=> Do(runId, tx => tx.EnqueueAsync(site, requests.Select(r => new NewRequest(r)), Token));
+
+	private Task Append(Guid runId, string stage, params string[] payloads)
+		=> Do(runId, tx => tx.AppendAsync(stage, payloads.Select(Entry), Token));
+
+	private async Task Do(Guid runId, Func<IKumoTransaction, Task> action)
+	{
+		var tx = await Store.BeginAsync(runId, Token);
+		await using (tx)
+		{
+			await action(tx);
+			await tx.CommitAsync(Token);
+		}
+	}
+
+	private sealed class TestPage : Page;
+
+	private sealed class UnregisteredPage : Page;
+}

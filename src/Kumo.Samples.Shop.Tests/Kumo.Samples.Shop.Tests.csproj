@@ -15,5 +15,6 @@
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="../Kumo.Samples.Shop/Kumo.Samples.Shop.csproj" />
+    <ProjectReference Include="../Kumo.Tests.Base/Kumo.Tests.Base.csproj" />
   </ItemGroup>
 </Project>

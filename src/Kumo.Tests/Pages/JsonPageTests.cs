@@ -2,7 +2,7 @@ using System.Text;
 using System.Text.Json;
 using Kumo.Abstractions.Pages;
 using Kumo.Pages.Json;
-using Kumo.Testing;
+using Kumo.Tests.Base;
 
 namespace Kumo.Tests.Pages;
 

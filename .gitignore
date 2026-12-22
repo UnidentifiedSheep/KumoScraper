@@ -11,3 +11,8 @@ TestResults/
 .idea/**/tasks.xml
 .idea/**/usage.statistics.xml
 .idea/**/shelf/
+
+# SQLite databases (dotnet ef, local runs)
+*.db
+*.db-shm
+*.db-wal
