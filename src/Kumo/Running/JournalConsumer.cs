@@ -28,9 +28,14 @@ internal abstract partial class JournalConsumer : IAsyncDisposable
 
 	protected string Source { get; }
 
-	/// <summary>Until cancelled: the runner stops it when the whole pipeline is quiet.</summary>
-	public async Task RunAsync(Guid runId, CancellationToken cancellationToken)
+	public StepDefinition Definition => Step;
+
+	/// <summary>Until cancelled; a waiting step starts reading only when <paramref name="sourceComplete"/> finishes.</summary>
+	public async Task RunAsync(Guid runId, Task sourceComplete, CancellationToken cancellationToken)
 	{
+		if (!Step.Streaming)
+			await sourceComplete.WaitAsync(cancellationToken).ConfigureAwait(false);
+
 		while (true)
 		{
 			var offset = await Context.Store.GetOffsetAsync(runId, Name, 0, cancellationToken).ConfigureAwait(false);

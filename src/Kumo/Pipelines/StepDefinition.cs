@@ -1,7 +1,8 @@
 namespace Kumo.Pipelines;
 
 /// <summary>A consumer of one journal; <see cref="Name"/> is also where its offset is kept.</summary>
-internal abstract record StepDefinition(string Name, StepSource Source, int ParentDepth)
+/// <param name="Streaming">Reads as entries arrive; otherwise waits until the source is complete.</param>
+internal abstract record StepDefinition(string Name, StepSource Source, int ParentDepth, bool Streaming)
 {
 	/// <summary>Types the step reads or writes; they go to the type registry.</summary>
 	public abstract IEnumerable<Type> Types { get; }
@@ -10,8 +11,9 @@ internal abstract record StepDefinition(string Name, StepSource Source, int Pare
 	public virtual Type? ScanRoot => null;
 }
 
+/// <summary>Always streaming: its site cannot complete without it.</summary>
 internal sealed record NavigateStep(string Name, StepSource Source, int ParentDepth, Type Navigator)
-	: StepDefinition(Name, Source, ParentDepth)
+	: StepDefinition(Name, Source, ParentDepth, Streaming: true)
 {
 	public override IEnumerable<Type> Types => [Source.Type];
 
@@ -22,9 +24,10 @@ internal sealed record ProcessStep(
 	string Name,
 	StepSource Source,
 	int ParentDepth,
+	bool Streaming,
 	Type Declarer,
 	Func<IServiceProvider, object> CreateProcessor,
-	Type Output) : StepDefinition(Name, Source, ParentDepth)
+	Type Output) : StepDefinition(Name, Source, ParentDepth, Streaming)
 {
 	public override IEnumerable<Type> Types => [Source.Type, Output];
 
@@ -32,8 +35,8 @@ internal sealed record ProcessStep(
 }
 
 /// <param name="OwnsSink">The runner created the sink and disposes it; a sink given as an instance belongs to the caller.</param>
-internal sealed record SinkStep(string Name, StepSource Source, Func<IServiceProvider, object> CreateSink, bool OwnsSink)
-	: StepDefinition(Name, Source, 0)
+internal sealed record SinkStep(string Name, StepSource Source, bool Streaming, Func<IServiceProvider, object> CreateSink, bool OwnsSink)
+	: StepDefinition(Name, Source, 0, Streaming)
 {
 	public override IEnumerable<Type> Types => [Source.Type];
 }

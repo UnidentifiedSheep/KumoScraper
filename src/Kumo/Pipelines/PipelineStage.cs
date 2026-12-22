@@ -26,17 +26,23 @@ public sealed class PipelineStage<T>
 			services => ActivatorUtilities.CreateInstance<TProcessor>(services));
 	}
 
-	public PipelineStage<TOutput> Select<TOutput>(string name, Func<T, TOutput> selector)
-		=> AddLambda<TOutput>(name, selector, DelegateProcessors.Select(selector));
+	public PipelineStage<TOutput> Select<TOutput>(string name, Func<T, TOutput> selector, Action<StepOptions>? configure = null)
+		=> AddLambda<TOutput>(name, selector, configure, DelegateProcessors.Select(selector));
 
-	public PipelineStage<TOutput> Select<TOutput>(string name, Func<T, CancellationToken, Task<TOutput>> selector)
-		=> AddLambda<TOutput>(name, selector, DelegateProcessors.Select(selector));
+	public PipelineStage<TOutput> Select<TOutput>(
+		string name,
+		Func<T, CancellationToken, Task<TOutput>> selector,
+		Action<StepOptions>? configure = null)
+		=> AddLambda<TOutput>(name, selector, configure, DelegateProcessors.Select(selector));
 
-	public PipelineStage<TOutput> SelectMany<TOutput>(string name, Func<T, IEnumerable<TOutput>> selector)
-		=> AddLambda<TOutput>(name, selector, DelegateProcessors.SelectMany(selector));
+	public PipelineStage<TOutput> SelectMany<TOutput>(
+		string name,
+		Func<T, IEnumerable<TOutput>> selector,
+		Action<StepOptions>? configure = null)
+		=> AddLambda<TOutput>(name, selector, configure, DelegateProcessors.SelectMany(selector));
 
-	public PipelineStage<T> Where(string name, Func<T, bool> predicate)
-		=> AddLambda<T>(name, predicate, DelegateProcessors.Where(predicate));
+	public PipelineStage<T> Where(string name, Func<T, bool> predicate, Action<StepOptions>? configure = null)
+		=> AddLambda<T>(name, predicate, configure, DelegateProcessors.Where(predicate));
 
 	public void SaveTo<TSink>(Action<StepOptions>? configure = null) where TSink : class, ISink<T>
 	{
@@ -52,18 +58,20 @@ public sealed class PipelineStage<T>
 		AddSink(options.NameOr(sink.GetType()), options, _ => sink, ownsSink: false);
 	}
 
-	private PipelineStage<TOutput> AddLambda<TOutput>(string name, Delegate lambda, object processor)
+	private PipelineStage<TOutput> AddLambda<TOutput>(string name, Delegate lambda, Action<StepOptions>? configure, object processor)
 	{
 		ArgumentException.ThrowIfNullOrWhiteSpace(name);
 		ArgumentNullException.ThrowIfNull(lambda);
 
-		return Add<TOutput>(name, new StepOptions(), lambda.Method.DeclaringType ?? typeof(T), _ => processor);
+		var options = StepOptions.Of(configure);
+		options.EnsureNoName(name);
+		return Add<TOutput>(name, options, lambda.Method.DeclaringType ?? typeof(T), _ => processor);
 	}
 
 	private PipelineStage<TOutput> Add<TOutput>(string name, StepOptions options, Type declarer, Func<IServiceProvider, object> create)
 	{
 		var source = StepSource.Output(_step, typeof(T));
-		_pipeline.Add(new ProcessStep(name, source, options.DepthFor(source, 0), declarer, create, typeof(TOutput)));
+		_pipeline.Add(new ProcessStep(name, source, options.DepthFor(source, 0), options.IsStreaming, declarer, create, typeof(TOutput)));
 		return new PipelineStage<TOutput>(_pipeline, name);
 	}
 
@@ -71,6 +79,6 @@ public sealed class PipelineStage<T>
 	{
 		var source = StepSource.Output(_step, typeof(T));
 		options.DepthFor(source, 0);
-		_pipeline.Add(new SinkStep(name, source, create, ownsSink));
+		_pipeline.Add(new SinkStep(name, source, options.IsStreaming, create, ownsSink));
 	}
 }

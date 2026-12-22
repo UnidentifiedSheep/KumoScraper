@@ -85,7 +85,7 @@ public sealed class SiteBuilder
 		Func<IServiceProvider, object> create)
 	{
 		var source = StepSource.Pages(Options.Name, page);
-		_pipeline.Add(new ProcessStep(name, source, options.DepthFor(source, 1), declarer, create, typeof(TOutput)));
+		_pipeline.Add(new ProcessStep(name, source, options.DepthFor(source, 1), options.IsStreaming, declarer, create, typeof(TOutput)));
 		return new PipelineStage<TOutput>(_pipeline, name);
 	}
 }

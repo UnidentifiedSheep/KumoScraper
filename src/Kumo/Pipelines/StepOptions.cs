@@ -6,6 +6,8 @@ public sealed class StepOptions
 
 	internal int? ParentDepth { get; private set; }
 
+	internal bool IsStreaming { get; private set; }
+
 	/// <summary>Wins over <c>[KumoStep]</c> and the type name.</summary>
 	public StepOptions Named(string name)
 	{
@@ -19,6 +21,13 @@ public sealed class StepOptions
 	{
 		ArgumentOutOfRangeException.ThrowIfNegative(depth);
 		ParentDepth = depth;
+		return this;
+	}
+
+	/// <summary>Read entries as they arrive instead of waiting until the source is complete.</summary>
+	public StepOptions Streaming()
+	{
+		IsStreaming = true;
 		return this;
 	}
 

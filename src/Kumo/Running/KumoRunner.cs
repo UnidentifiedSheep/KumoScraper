@@ -9,7 +9,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 
 namespace Kumo.Running;
 
-/// <summary>Runs every site's fetcher and every step's consumer until the pipeline is quiet.</summary>
+/// <summary>Runs every site's fetcher and every step's consumer until every stage is complete.</summary>
 internal sealed class KumoRunner(
 	IServiceProvider services,
 	KumoPipelines pipelines,
@@ -40,13 +40,18 @@ internal sealed class KumoRunner(
 			foreach (var site in definition.Sites)
 				fetchers.Add(SiteFetcherFactory.Create(services, definition.Name, site));
 
+			var stages = new StageTracker(definition);
 			loops.AddRange(fetchers.Select(f => f.RunAsync(run.Id, stop.Token)));
-			loops.AddRange(consumers.Select(c => c.RunAsync(run.Id, stop.Token)));
+			loops.AddRange(consumers.Select(c => c.RunAsync(run.Id, stages.Completion(c.Definition.Source.Producer), stop.Token)));
 
-			while (!await IsQuietAsync(run.Id, definition, consumers, cancellationToken).ConfigureAwait(false))
+			while (true)
 			{
 				if (loops.FirstOrDefault(l => l.IsFaulted) is { } failed)
 					await failed.ConfigureAwait(false);
+
+				await AdvanceAsync(run.Id, definition, consumers, stages, cancellationToken).ConfigureAwait(false);
+				if (stages.AllComplete)
+					break;
 
 				await Task.Delay(options.PollInterval, time, cancellationToken).ConfigureAwait(false);
 			}
@@ -92,24 +97,59 @@ internal sealed class KumoRunner(
 		}
 	}
 
-	// Checked twice, so requests a navigator queued between the checks are not missed.
-	private async Task<bool> IsQuietAsync(
+	/// <summary>Marks what became complete, from sources to consumers, until a pass changes nothing.</summary>
+	private async Task AdvanceAsync(
 		Guid runId,
 		PipelineDefinition definition,
 		IReadOnlyList<JournalConsumer> consumers,
+		StageTracker stages,
 		CancellationToken cancellationToken)
 	{
-		var before = await ProgressAsync(runId, consumers, cancellationToken).ConfigureAwait(false);
-		if (!before.All(p => p.CaughtUp))
+		bool changed;
+		do
+		{
+			changed = false;
+
+			foreach (var site in definition.Sites.Where(s => !stages.IsComplete(StageKey.OfSite(s.Name))))
+			{
+				var navigators = consumers.Where(c => c.Definition is NavigateStep && c.Definition.Source.Site == site.Name).ToList();
+				if (!await IsSiteQuietAsync(runId, site.Name, navigators, cancellationToken).ConfigureAwait(false))
+					continue;
+
+				stages.Complete(StageKey.OfSite(site.Name));
+				foreach (var navigator in navigators)
+					stages.Complete(StageKey.OfStep(navigator.Name));
+
+				changed = true;
+			}
+
+			foreach (var consumer in consumers.Where(c => !stages.IsComplete(StageKey.OfStep(c.Name))))
+			{
+				// A complete source no longer grows, so one look at the offset is enough.
+				if (!stages.IsComplete(consumer.Definition.Source.Producer)
+					|| !(await consumer.ProgressAsync(runId, cancellationToken).ConfigureAwait(false)).CaughtUp)
+					continue;
+
+				stages.Complete(StageKey.OfStep(consumer.Name));
+				changed = true;
+			}
+		}
+		while (changed);
+	}
+
+	// Checked twice, so requests a navigator queued between the checks are not missed.
+	private async Task<bool> IsSiteQuietAsync(
+		Guid runId,
+		string site,
+		IReadOnlyList<JournalConsumer> navigators,
+		CancellationToken cancellationToken)
+	{
+		var before = await ProgressAsync(runId, navigators, cancellationToken).ConfigureAwait(false);
+		if (!before.All(p => p.CaughtUp)
+			|| !(await store.CountAsync(runId, site, cancellationToken).ConfigureAwait(false)).IsIdle)
 			return false;
 
-		foreach (var site in definition.Sites)
-		{
-			if (!(await store.CountAsync(runId, site.Name, cancellationToken).ConfigureAwait(false)).IsIdle)
-				return false;
-		}
-
-		var after = await ProgressAsync(runId, consumers, cancellationToken).ConfigureAwait(false);
+		var after = await ProgressAsync(runId, navigators, cancellationToken).ConfigureAwait(false);
 		return before.SequenceEqual(after);
 	}
 

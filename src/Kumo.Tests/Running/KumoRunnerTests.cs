@@ -166,11 +166,95 @@ public sealed class KumoRunnerTests
 	}
 
 	[Fact]
+	public async Task Waiting_step_gets_nothing_until_its_site_is_complete()
+	{
+		var gate = new TaskCompletionSource();
+		var http = Gated(gate);
+		var sink = new ListSink();
+		await using var provider = await BuildAsync(http, p => p.Site(Site, s => Start(Configure(s, http)))
+			.Process<TitleProcessor, Title>()
+			.Process<ShoutProcessor, Shout>(o => o.Streaming())
+			.SaveTo(sink, o => o.Streaming()));
+
+		var run = provider.GetRequiredService<IKumoRunner>().RunAsync("test", Token);
+		await Until(() => http.CallsTo("https://shop.test/b") == 1);
+		await Task.Delay(Poll * 10, Token);
+		Assert.Empty(sink.Items);
+
+		gate.SetResult();
+		Assert.Equal(RunStatus.Completed, (await run).Status);
+		Assert.Equal([new Shout("A"), new Shout("B")], sink.Items.OrderBy(i => i.Value));
+	}
+
+	[Fact]
+	public async Task Streaming_step_gets_pages_while_its_site_is_still_fetching()
+	{
+		var gate = new TaskCompletionSource();
+		var http = Gated(gate);
+		var sink = new ListSink();
+		await using var provider = await BuildAsync(http, p => p.Site(Site, s => Start(Configure(s, http)))
+			.Process<TitleProcessor, Title>(o => o.Streaming())
+			.Process<ShoutProcessor, Shout>(o => o.Streaming())
+			.SaveTo(sink, o => o.Streaming()));
+
+		var run = provider.GetRequiredService<IKumoRunner>().RunAsync("test", Token);
+		await Until(() => sink.Items.Count == 1);
+		Assert.Equal([new Shout("A")], sink.Items);
+
+		gate.SetResult();
+		Assert.Equal(RunStatus.Completed, (await run).Status);
+		Assert.Equal(2, sink.Items.Count);
+	}
+
+	[Fact]
+	public async Task Waiting_streaming_waiting_chain_completes()
+	{
+		var http = new FakeHttp()
+			.On("https://shop.test/list", Ok("<h1>list</h1>"))
+			.On("https://shop.test/item", Ok("<h1>item</h1>"));
+		var sink = new ListSink();
+		await using var provider = await BuildAsync(http, p =>
+		{
+			var shop = p.Site(Site, s => Configure(s, http).Start<TitlePage>("https://shop.test/list"));
+			shop.Navigate<ToItem>();
+			shop.Select("titles", (ItemPage page) => new Title(page.ParentAs<TitlePage>()!.Title))
+				.Process<ShoutProcessor, Shout>(o => o.Streaming())
+				.Where("all", _ => true)
+				.SaveTo(sink);
+		});
+
+		var run = await provider.GetRequiredService<IKumoRunner>().RunAsync("test", Token);
+
+		Assert.Equal(RunStatus.Completed, run.Status);
+		Assert.Equal([new Shout("LIST")], sink.Items);
+	}
+
+	[Fact]
 	public async Task Unknown_pipeline_throws()
 	{
 		await using var provider = await BuildAsync(new FakeHttp(), p => p.Site(Site));
 
 		await Assert.ThrowsAsync<ArgumentException>(() => provider.GetRequiredService<IKumoRunner>().RunAsync("nope", Token));
+	}
+
+	private static FakeHttp Gated(TaskCompletionSource gate)
+		=> new FakeHttp()
+			.On("https://shop.test/a", Ok("<h1>a</h1>"))
+			.On("https://shop.test/b", async (request, token) =>
+			{
+				await gate.Task.WaitAsync(token);
+				return await Ok("<h1>b</h1>")(request, token);
+			});
+
+	private static SiteOptions Start(SiteOptions site)
+		=> site.Start<TitlePage>("https://shop.test/a").Start<TitlePage>("https://shop.test/b");
+
+	private static async Task Until(Func<bool> condition)
+	{
+		using var timeout = CancellationTokenSource.CreateLinkedTokenSource(Token);
+		timeout.CancelAfter(TimeSpan.FromSeconds(10));
+		while (!condition())
+			await Task.Delay(10, timeout.Token);
 	}
 
 	private static SiteOptions Configure(SiteOptions site, FakeHttp http)

@@ -13,4 +13,7 @@ internal sealed record StepSource(Type Type, string? Site, string? Step)
 	public bool IsPages => Site is not null;
 
 	public string Stage(TypeRegistry types) => Site is not null ? PageJournal.StageOf(types, Site, Type) : Step!;
+
+	/// <summary>The stage whose completion this source waits for.</summary>
+	public StageKey Producer => Site is not null ? StageKey.OfSite(Site) : StageKey.OfStep(Step!);
 }

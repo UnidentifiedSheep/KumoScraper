@@ -125,6 +125,21 @@ public sealed class PipelineBuilderTests
 	}
 
 	[Fact]
+	public void Steps_wait_unless_streaming_and_navigators_always_stream()
+	{
+		var pipeline = Build(p =>
+		{
+			var shop = p.Site("shop");
+			shop.Navigate<Links>();
+			shop.Process<TitleProcessor, Title>()
+				.Where("all", _ => true, o => o.Streaming())
+				.SaveTo<TitleSink>();
+		});
+
+		Assert.Equal([true, false, true, false], pipeline.Steps.Select(s => s.Streaming));
+	}
+
+	[Fact]
 	public void Registered_types_are_in_the_registry()
 	{
 		var builder = new KumoBuilder().AddPipeline("test", p => p.Site("shop")).RegisterType<Unused>();

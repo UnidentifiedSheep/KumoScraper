@@ -25,6 +25,6 @@ public static class ShopPipeline
 			.Navigate<CategoryLinks>()
 			.Navigate<ListingLinks>()
 			.Process<ProductProcessor, Product>()
-			.SaveTo(products);
+			.SaveTo(products, o => o.Streaming());
 	}
 }
