@@ -6,4 +6,7 @@
     <ProjectReference Include="../Kumo/Kumo.csproj" />
     <ProjectReference Include="../Storages/Sqlite/Kumo.Storage.Sqlite.csproj" />
   </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Extensions.Hosting" />
+  </ItemGroup>
 </Project>

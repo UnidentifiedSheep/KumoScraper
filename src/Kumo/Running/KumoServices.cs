@@ -1,6 +1,6 @@
 using Kumo.Abstractions.Failures;
-using Kumo.Failures;
 using Kumo.Abstractions.Serialization;
+using Kumo.Failures;
 using Kumo.Fetching;
 using Kumo.Pipelines;
 using Microsoft.Extensions.DependencyInjection;
@@ -32,6 +32,12 @@ public static class KumoServices
 		services.TryAddSingleton<DefaultKumoExceptionHandler>();
 		services.TryAddSingleton<IKumoExceptionHandler>(s => s.GetRequiredService<DefaultKumoExceptionHandler>());
 		services.AddKumoFetching();
+
+		if (builder.Starts.Count > 0)
+		{
+			services.AddSingleton(builder.Starts);
+			services.AddHostedService<KumoHostedService>();
+		}
 
 		foreach (var pipeline in pipelines)
 		{

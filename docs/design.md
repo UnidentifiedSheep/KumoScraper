@@ -477,6 +477,19 @@ await runner.PinAsync(runId);                                      // не уд�
 - **Один процесс на run:** в одном процессе повторный запуск идущего run'а — ошибка; защита между
   процессами (аренда run'а с heartbeat) — этап 5.
 
+**Вместе с приложением** (generic host):
+```csharp
+builder.Services.AddKumo(k => k
+    .AddPipeline("autoparts", ...)
+    .RunOnStart("autoparts", o => o.StopApplicationWhenDone = true));
+```
+- `BackgroundService` запускает пайплайн при старте; по умолчанию продолжает последний незавершённый run
+  (`ResumeUnfinished`, можно выключить; `ReleaseLeases` как у `ResumeAsync`).
+- Остановка приложения (Ctrl+C) отменяет run → `Cancelled`, аренды отпускаются, следующий старт продолжает.
+- `StopApplicationWhenDone`: приложение останавливается, когда все такие run'ы закончились; упавший run
+  ставит код выхода 1. Без него приложение продолжает работать (например, рядом с API).
+- Миграцию схемы приложение вызывает само перед `RunAsync` хоста: Kumo не знает про провайдер хранилища.
+
 ### Тесты без сети и БД
 
 ```csharp

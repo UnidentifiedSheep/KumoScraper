@@ -3,16 +3,21 @@ using Kumo.Samples.Shop;
 using Kumo.Sinks;
 using Kumo.Storage.EntityFramework;
 using Kumo.Storage.Sqlite;
-using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
 
 using var products = new JsonLinesSink<Product>("products.jsonl");
 
-var services = new ServiceCollection()
+var builder = Host.CreateApplicationBuilder(args);
+builder.Logging.AddFilter("Microsoft.EntityFrameworkCore", LogLevel.Warning).AddFilter("System.Net.Http", LogLevel.Warning);
+builder.Services
 	.AddKumoSqlite("shop.db")
-	.AddKumo(k => k.AddPipeline(ShopPipeline.Name, p => ShopPipeline.Configure(p, products)));
+	.AddKumo(k => k
+		.AddPipeline(ShopPipeline.Name, p => ShopPipeline.Configure(p, products))
+		.RunOnStart(ShopPipeline.Name, o => o.StopApplicationWhenDone = true));
 
-await using var provider = services.BuildServiceProvider();
-await provider.MigrateKumoAsync();
+using var host = builder.Build();
+await host.Services.MigrateKumoAsync();
 
-var run = await provider.GetRequiredService<IKumoRunner>().RunAsync(ShopPipeline.Name);
-Console.WriteLine($"Run {run.Id}: {run.Status}, products in products.jsonl");
+// Ctrl+C stops the run; the next start resumes it.
+await host.RunAsync();
