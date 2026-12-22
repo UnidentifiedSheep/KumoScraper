@@ -2,6 +2,7 @@ using System.Text;
 using System.Text.Json;
 using Kumo.Abstractions.Pages;
 using Kumo.Pages.Json;
+using Kumo.Testing;
 
 namespace Kumo.Tests.Pages;
 
@@ -19,7 +20,7 @@ public sealed class JsonPageTests
 	public void Skips_utf8_bom()
 	{
 		var body = Encoding.UTF8.GetPreamble().Concat(Encoding.UTF8.GetBytes("""{ "sku": "A" }""")).ToArray();
-		using var page = Page.Create<ProductApiPage>(TestResponse.Create("https://api.test/p", body));
+		using var page = Page.FromBytes<ProductApiPage>(body, "https://api.test/p");
 
 		Assert.Equal("A", page.Document.Sku);
 	}
@@ -41,7 +42,7 @@ public sealed class JsonPageTests
 	}
 
 	private static TPage Load<TPage>(string json) where TPage : Page, new()
-		=> Page.Create<TPage>(TestResponse.Create("https://api.test/p", json, "application/json"));
+		=> Page.FromString<TPage>(json, "https://api.test/p", "application/json");
 }
 
 file sealed record ProductDto(string Sku, decimal Price);

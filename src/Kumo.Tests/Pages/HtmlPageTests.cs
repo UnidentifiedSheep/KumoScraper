@@ -1,6 +1,7 @@
 using System.Text;
 using Kumo.Abstractions.Pages;
 using Kumo.Pages.Html;
+using Kumo.Testing;
 
 namespace Kumo.Tests.Pages;
 
@@ -73,8 +74,7 @@ public sealed class HtmlPageTests
 	public void Charset_from_content_type()
 	{
 		var body = Encoding.GetEncoding(1251).GetBytes("<h1>Фильтр</h1>");
-		using var page = Page.Create<TestHtmlPage>(
-			TestResponse.Create("https://shop.test/", body, "text/html; charset=windows-1251"));
+		using var page = Page.FromBytes<TestHtmlPage>(body, "https://shop.test/", "text/html; charset=windows-1251");
 
 		Assert.Equal("Фильтр", page.Document.Text("h1"));
 	}
@@ -83,7 +83,7 @@ public sealed class HtmlPageTests
 	public void Charset_from_meta_tag()
 	{
 		var body = Encoding.GetEncoding(1251).GetBytes("<meta charset='windows-1251'><h1>Фильтр</h1>");
-		using var page = Page.Create<TestHtmlPage>(TestResponse.Create("https://shop.test/", body, "text/html"));
+		using var page = Page.FromBytes<TestHtmlPage>(body, "https://shop.test/", "text/html");
 
 		Assert.Equal("Фильтр", page.Document.Text("h1"));
 	}
@@ -91,14 +91,13 @@ public sealed class HtmlPageTests
 	[Fact]
 	public void Non_html_content_type_is_still_parsed_as_html()
 	{
-		using var page = Page.Create<TestHtmlPage>(
-			TestResponse.Create("https://shop.test/", "<h1>ok</h1>", "text/plain"));
+		using var page = Page.FromString<TestHtmlPage>("<h1>ok</h1>", "https://shop.test/", "text/plain");
 
 		Assert.Equal("ok", page.Document.Text("h1"));
 	}
 
 	private static TestHtmlPage Load(string html)
-		=> Page.Create<TestHtmlPage>(TestResponse.Create("https://shop.test/catalog/", html, "text/html"));
+		=> Page.FromString<TestHtmlPage>(html, "https://shop.test/catalog/", "text/html");
 
 	private sealed class TestHtmlPage : HtmlPage;
 }

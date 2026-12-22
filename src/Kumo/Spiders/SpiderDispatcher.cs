@@ -33,6 +33,14 @@ internal sealed class SpiderDispatcher
 		var name = page.Response.Request.Handler
 			?? throw new InvalidOperationException($"'{page.GetType().Name}' is a leaf page and has no handler.");
 
+		return Dispatch(page, name);
+	}
+
+	public IAsyncEnumerable<Request> Dispatch(Page page, string name)
+	{
+		ArgumentNullException.ThrowIfNull(page);
+		ArgumentException.ThrowIfNullOrWhiteSpace(name);
+
 		if (!_descriptor.Handlers.TryGetValue(name, out var handler))
 			throw new InvalidOperationException($"Spider '{_descriptor.SpiderType.Name}' has no handler '{name}'.");
 		if (!handler.PageType.IsInstanceOfType(page))
