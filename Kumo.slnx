@@ -1,10 +1,9 @@
 <Solution>
-  <Folder Name="/src/">
-    <Project Path="src/Kumo.Abstractions/Kumo.Abstractions.csproj" />
-    <Project Path="src/Kumo.Postgres.Tests/Kumo.Postgres.Tests.csproj" />
-    <Project Path="src/Kumo.Postgres/Kumo.Postgres.csproj" />
-    <Project Path="src/Kumo.Samples.Books/Kumo.Samples.Books.csproj" />
-    <Project Path="src/Kumo.Tests/Kumo.Tests.csproj" />
-    <Project Path="src/Kumo/Kumo.csproj" />
-  </Folder>
+  <Project Path="src/Kumo.Abstractions/Kumo.Abstractions.csproj" />
+  <Project Path="src/Kumo/Kumo.csproj" />
+  <Project Path="src/Kumo.Postgres/Kumo.Postgres.csproj" />
+  <Project Path="src/Kumo.Tests/Kumo.Tests.csproj" />
+  <Project Path="src/Kumo.Postgres.Tests/Kumo.Postgres.Tests.csproj" />
+  <Project Path="src/Kumo.Samples.Shop/Kumo.Samples.Shop.csproj" />
+  <Project Path="src/Kumo.Samples.Shop.Tests/Kumo.Samples.Shop.Tests.csproj" />
 </Solution>

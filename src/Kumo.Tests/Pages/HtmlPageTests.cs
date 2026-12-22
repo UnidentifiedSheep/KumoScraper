@@ -53,6 +53,14 @@ public sealed class HtmlPageTests
 	}
 
 	[Fact]
+	public void Links_respect_relative_base_tag()
+	{
+		using var page = Load("<head><base href='/shop/'></head><a class='item' href='p/1'>1</a>");
+
+		Assert.Equal(["https://shop.test/shop/p/1"], page.Document.Links("a.item"));
+	}
+
+	[Fact]
 	public void Number_parses_price_or_returns_null()
 	{
 		using var page = Load(Html);

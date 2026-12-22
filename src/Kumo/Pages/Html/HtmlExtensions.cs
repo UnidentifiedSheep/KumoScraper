@@ -44,8 +44,5 @@ public static class HtmlExtensions
 		=> string.Join(' ', text.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
 
 	private static MissingElementException Missing(IParentNode node, string selector, string? detail = null)
-	{
-		var document = node as IDocument ?? (node as INode)?.Owner;
-		return new MissingElementException(selector, document?.Url, detail);
-	}
+		=> new(selector, (node as INode)?.BaseUri, detail);
 }

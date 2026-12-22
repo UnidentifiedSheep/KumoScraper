@@ -4,7 +4,7 @@ using Kumo.Abstractions.Pages;
 
 namespace Kumo.Testing;
 
-/// <summary>Pages built without network, for tests of processors and spiders.</summary>
+/// <summary>Pages built without network, for tests of processors and navigators.</summary>
 public static class TestPages
 {
 	extension(Page)
@@ -27,7 +27,7 @@ public static class TestPages
 			var uri = new Uri(url, UriKind.Absolute);
 			var response = new Response
 			{
-				Request = new Request { Url = uri, PageType = typeof(TPage) },
+				Request = Request.Get<TPage>(uri),
 				Url = uri,
 				StatusCode = 200,
 				Headers = contentType is null

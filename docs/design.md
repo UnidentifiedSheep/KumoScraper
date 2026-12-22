@@ -6,26 +6,34 @@
 и журналы этапов в Postgres, поэтому любой run можно продолжить после падения
 или обработать заново, не обращаясь к сайту.
 
+**Каждый занят своим:** очереди хранят, что качать (по очереди на тип страницы),
+загрузчик качает, процессоры разбирают страницы и решают, что дальше: отдают данные
+или новые запросы.
+
 ```
-            ┌───────────────────────────── Run (runId) ─────────────────────────────┐
-            │                                                                        │
-  Spider ──► очередь ──► лимитер ──► загрузка ──► raw store + журнал страниц         │
-  (навигация)   ▲                                        │                           │
-            │   └──── Follow(...) ◄──────────────────────┤                           │
-            │                                            ▼                           │
-            │                         Processor<TPage, TOut> ──► журнал TOut         │
-            │                                                         │              │
-            │                         Processor / Crawl / Sink ◄──────┘ (по позиции) │
-            └────────────────────────────────────────────────────────────────────────┘
+            ┌──────────────────────────── Run (runId) ────────────────────────────┐
+            │                                                                      │
+            │  Site                                                                │
+            │  Queue<CatalogPage> ─┐                                               │
+            │  Queue<ProductPage> ─┼─► лимитер ─► загрузка ─► raw + журнал страниц │
+            │          ▲           ┘                               │               │
+            │          │ Request.Get<T>(url)                       ▼               │
+            │          └──────────── Navigate<TProcessor> ◄── страницы TPage       │
+            │                                                      │               │
+            │                        Process<TProcessor, TOut> ◄───┘               │
+            │                                  │                                   │
+            │                        Process / Select / SaveTo (по позиции)        │
+            └──────────────────────────────────────────────────────────────────────┘
 ```
 
 ## Пакеты
 
 ```
 Kumo.Abstractions   — контракты без внешних зависимостей: Request, Response, Page, Page<TDocument>,
-                      IPageParser<T>, Spider, IProcessor, ISink, интерфейсы хранилища и загрузки
+                      IPageParser<T>, IProcessor, ISink, интерфейсы хранилища и загрузки
 Kumo                — движок, пайплайн, runner, загрузчик, лимитеры, in-memory хранилище,
-                      форматы страниц: HtmlPage (AngleSharp), JsonPage<T>/JsonPage (System.Text.Json)
+                      форматы страниц: HtmlPage (AngleSharp), JsonPage<T>/JsonPage (System.Text.Json),
+                      тестовые хелперы (Kumo.Testing)
 Kumo.Postgres       — хранилище на Postgres (зависит только от абстракций)
 ```
 
@@ -35,29 +43,51 @@ Kumo.Postgres       — хранилище на Postgres (зависит тол�
 
 | Компонент | Что делает | Чего не делает |
 |---|---|---|
-| **Spider** | Навигация: стартовые запросы, разбор ссылок, `Follow`, тип страницы | Не извлекает данные |
-| **Page** | Тип страницы как класс C#: `Url`, `Response`, `Body`, `Parent`; `Page<TDocument>` добавляет `Document` | — |
+| **Site** | Очереди по типам страниц, загрузка, настройки загрузки, стартовые запросы | Не разбирает страницы |
+| **Request** | URL + тип страницы (+ метод, заголовки, тело, приоритет). Попадает в очередь своего типа | — |
+| **Page** | Тип страницы как класс C#: `Url`, `Response`, `Body`, `Parent`; `Page<TDocument>` добавляет `Document`. Свойства-чтения (Page Object) | Не собирает записи |
 | **IPageParser\<T>** | Разбор тела ответа в документ формата `T` (HTML, JSON, XML, …) | — |
-| **Processor** | `IProcessor<TIn, TOut>`: страница или record → records | Не знает, куда пишутся данные |
+| **Processor** | `IProcessor<TIn, TOut>`: страница или record → records. С выходом `Request` — это навигация | Не знает, куда пишется выход |
 | **Sink** | `ISink<T>`: запись в БД, файл, API | — |
 | **Limiter / Proxy / UA** | Точки расширения загрузки, общие по типу (singleton) | — |
+| **ResponseValidator** | Проверка ответа до того, как он станет страницей: вердикт Accept / Retry / Blocked / Reject | Не разбирает DOM |
 
 ## Правила
 
-- **Спайдер разбирает страницу только ради ссылок.** Данные извлекают только процессоры.
+### Страницы
+- **Страница читает (Page Object).** Селекторы сайта живут в свойствах страницы
+  (`page.Price`, `page.NextPage`) — то, что написано на странице, как есть.
+- **Страница не превращается в запись сама.** Сборка записи — логика обработки, она живёт в процессоре.
+  Иначе один raw нельзя было бы обработать по-разному (процессор v1 и v2 разных run'ов).
 - **Формат определяется типом страницы.** `Page<TDocument>` разбирает тело своим `Parser`
-  лениво и один раз (если документ не нужен, тело не разбирается). Готовые форматы в `Kumo`:
-  `HtmlPage`, `JsonPage<T>`, `JsonPage`. Свой формат — это `IPageParser<T>` плюс базовая `Page<T>`.
-  Конкретная страница может переопределить `Parser`, чтобы обойти особенности сайта.
-- **Спайдер и процессор работают со страницами**, а не с `Response`. Сырой ответ доступен как `page.Response`.
-- **Обработчик навигации** — метод экземпляра спайдера с одним параметром-страницей, который возвращает
-  `IAsyncEnumerable<Request>` или `IEnumerable<Request>`. Тип страницы берётся из параметра:
-  `Follow(next, ParseCatalog)`. В запросе хранится только имя метода, поэтому лямбды и перегрузки
-  обработчиков запрещены. Сигнатура проверяется при вызове `Get`/`Follow` с понятной ошибкой.
-- **Данные из навигации** берутся через `page.Parent` / `page.ParentAs<T>()`:
-  процессор смотрит в страницу, с которой пришёл спайдер.
-- **Режим этапа:** по умолчанию ждёт завершения предыдущего этапа; `Streaming()` берёт данные по мере появления.
-  Одинаково для `Process`, `Crawl` и `SaveTo`. У первого `Crawl` входа нет, и опции `Streaming` у него нет.
+  лениво и один раз. Готовые форматы в `Kumo`: `HtmlPage`, `JsonPage<T>`, `JsonPage`.
+  Свой формат — это `IPageParser<T>` плюс базовая `Page<T>`. Конкретная страница может переопределить
+  `Parser`, чтобы обойти особенности сайта.
+- **Данные из навигации** берутся через `page.Parent` / `page.ParentAs<T>()`: родитель — страница,
+  из которой навигатор сделал запрос на эту.
+- Код группируется по сайту: `Pages/`, навигаторы и процессоры рядом.
+
+### Навигация
+- **Навигатор — обычный процессор с выходом `Request`**: `IProcessor<ListingPage, Request>`.
+  Отдельного интерфейса нет. Регистрируется через `site.Navigate<TProcessor>()`.
+- **Маршрутизация по типу страницы.** `Request.Get<ProductPage>(url)` попадает в `Queue<ProductPage>`
+  того сайта, на котором зарегистрирован навигатор. Связывать навигаторы в пайплайне не нужно.
+- **Навигаторы всегда streaming** (иначе очереди ждали бы процессоры, а процессоры — очереди)
+  и работают только при обходе: при перепарсинге они не запускаются.
+- **Атомарность:** запросы навигатора попадают в очередь в одной транзакции со сдвигом его позиции.
+- **Дедупликация** по отпечатку запроса (метод + нормализованный URL + тело) в пределах сайта и run.
+- **Сайт завершён**, когда все его очереди пусты, ничего не качается, все навигаторы дочитали журнал
+  и (для `StartFrom`) источник завершён.
+- **Вход от другого этапа:** `p.Site("cards", s => s.StartFrom(links, l => Request.Get<ProductPage>(l.Url)))`.
+
+### Обработка
+- **Процессор — класс или лямбда в пайплайне.** Для простой логики:
+  `site.Select("products", (ProductPage p) => new Product(p.Title, p.Price))`, также `SelectMany` (1 → N)
+  и `Where` (фильтр). Имя обязательно: у лямбды нет типа, из которого взять стабильное имя потребителя.
+  Класс нужен, когда есть зависимости из DI, логика большая или используется в нескольких пайплайнах.
+- **Процессор после сайта** получает страницы своего типа `TIn` из журнала страниц сайта.
+- **Режим:** по умолчанию этап ждёт завершения предыдущего; `Streaming()` берёт данные по мере появления.
+  Одинаково для `Process`, `Select`, `SaveTo`, `StartFrom`.
 - **Потребители независимы:** у каждого процессора и sink'а своя позиция в журнале.
 - **Имена стабильные:** по умолчанию из типа; `Named(...)` обязателен, если тип повторяется
   (проверяется при сборке пайплайна). Перепарсинг — это новое имя, то есть позиция с нуля.
@@ -66,14 +96,27 @@ Kumo.Postgres       — хранилище на Postgres (зависит тол�
 - **Параллельность:** `Parallelism(n)` — n потоков по `seq % n`, у каждого своя позиция.
   Этап завершён, когда все потоки дошли до конца журнала. n фиксируется при старте run;
   `Resume` использует сохранённое n, новое значение действует со следующего run.
-- **Лимиты:** лимитер — singleton по типу, общий для всех этапов, которые его указали.
-  Получает обратную связь через `OnResponse` (429, `Retry-After`). `MaxRps` этапа — дополнительное ограничение.
-  По умолчанию используется лимитер по домену на `PartitionedRateLimiter`.
-- **Загрузка:** ретраи с backoff на таймауты, 5xx и 429. `IsBlocked(res)` ловит капчу, которая приходит как 200.
+
+### Загрузка
+- **Настройки сайта** общие для всех очередей; **настройки очереди** (`Queue<TPage>(...)`) их уточняют:
+  приоритет, `MaxRps`, свой прокси.
+- **Лимитер** — singleton по типу, общий для всех сайтов и очередей, которые его указали.
+  Получает обратную связь через `OnResponse` (429, `Retry-After`). `MaxRps` — дополнительное ограничение.
+  По умолчанию — лимитер по домену на `PartitionedRateLimiter`.
+- **Ретраи** с backoff на таймауты, 5xx и 429.
+- **Валидация ответа** (`IResponseValidator`) ловит «200 OK, но не то» и возвращает вердикт:
+  `Accept`; `Retry(reason, after)` — временно (техработы, обрезанный HTML); `Blocked(reason)` — повтор
+  плюс сигнал лимитеру и прокси притормозить или сменить (капча); `Reject(reason)` — навсегда, страница
+  не сохраняется, запрос помечается отклонённым (soft 404). Валидаторы задаются на сайте или очереди
+  и выполняются цепочкой. Работают с `Response` (статус, заголовки, тело), а не с разобранной страницей,
+  чтобы не разбирать её дважды.
+
+### Прочее
 - **Records в журнале:** поля только добавляются и только nullable. Если тип не читается, run падает с понятной ошибкой.
-- **Типы:** связность этапов с данными проверяет компилятор; для страниц после `Crawl` — проверка при сборке пайплайна.
+- **Типы:** связность этапов с данными проверяет компилятор; типы страниц у навигаторов и процессоров
+  после сайта — при сборке пайплайна.
 - **Хранение:** `KeepLastRuns`, `KeepFor`, `Pin`.
-- **Логи** через `ILogger`, в конце run — статистика.
+- **Логи** через `ILogger`, в конце run — статистика (в том числе по очередям).
 
 ## Хранение
 
@@ -81,8 +124,9 @@ Kumo.Postgres       — хранилище на Postgres (зависит тол�
 Postgres:
   runs            (run_id, pipeline, status, started_at, pinned)
   stages          (run_id, stage, status, parallelism)
-  requests        (run_id, stage, fingerprint, status, attempts, ...)   -- очередь Crawl
-  stage_items     (run_id, stage, seq, type, payload jsonb, parent_id)  -- журналы
+  requests        (run_id, site, page_type, fingerprint, status, attempts, priority, parent_id, ...)
+                                                                         -- очереди сайтов
+  stage_items     (run_id, stage, seq, type, payload jsonb, parent_id)  -- журналы (страницы и данные)
   stage_offsets   (run_id, consumer, partition, last_seq)               -- позиции
 
 Raw store (файлы / S3):
@@ -94,12 +138,24 @@ Raw store (файлы / S3):
 
 ## Целевой API
 
-### Типы страниц и данные
+### Страницы и данные
 
 ```csharp
-public sealed class CatalogPage : HtmlPage;
-public sealed class CatalogItemPage : HtmlPage;
-public sealed class ProductPage : HtmlPage;
+// Page Object: селекторы сайта живут в странице
+public sealed class CatalogPage : HtmlPage
+{
+    public string Title => Document.RequiredText("h1");
+    public IEnumerable<string> ProductLinks => Document.Links(".product a");
+    public string? NextPage => Document.Link(".next");
+}
+
+public sealed class ProductPage : HtmlPage
+{
+    public string Sku => Document.RequiredText(".sku");
+    public string Brand => Document.RequiredText(".brand");
+    public decimal Price => Document.RequiredNumber(".price");
+}
+
 public sealed class ProductApiPage : JsonPage<ProductDto>;     // API магазина отдаёт JSON
 
 public record ProductLink(string Url);
@@ -107,53 +163,34 @@ public record Article(string Sku, string Brand, decimal Price, string? Category)
 public record PriceChange(string Sku, decimal Old, decimal New);
 ```
 
-### Спайдеры
+### Навигаторы
 
 ```csharp
-public class CatalogSpider : Spider
+public sealed class CatalogLinks : IProcessor<CatalogPage, Request>
 {
-    public override IEnumerable<Request> Start() =>
-        [Get("https://site.com/catalog", ParseCatalog)];
-
-    async IAsyncEnumerable<Request> ParseCatalog(CatalogPage page)
+    public async IAsyncEnumerable<Request> ProcessAsync(CatalogPage page, CancellationToken ct)
     {
-        foreach (var href in page.Document.Links(".product a"))
-            yield return Follow<CatalogItemPage>(href);   // лист: скачать и сохранить
-        if (page.Document.Link(".next") is { } next)
-            yield return Follow(next, ParseCatalog);       // навигация дальше
+        foreach (var href in page.ProductLinks)
+            yield return Request.Get<ProductPage>(href);     // → Queue<ProductPage>
+        if (page.NextPage is { } next)
+            yield return Request.Get<CatalogPage>(next);     // → Queue<CatalogPage>
     }
-
-    public override bool IsBlocked(Response response) => response.StatusCode == 403;
-}
-
-// спайдер, который получает данные от предыдущего этапа
-public class ProductSpider : Spider<ProductLink>
-{
-    public override IEnumerable<Request> Start(ProductLink link) =>
-        [Get<ProductPage>(link.Url)];
 }
 ```
 
 ### Процессоры
 
 ```csharp
-public class LinksExtractor : IProcessor<CatalogItemPage, ProductLink>
-{
-    public async IAsyncEnumerable<ProductLink> ProcessAsync(CatalogItemPage page, CancellationToken ct)
-    {
-        yield return new ProductLink(page.Url.ToString());
-    }
-}
-
+// процессор интерпретирует: нормализация, сборка из страницы и Parent
 public class ArticleCardParser : IProcessor<ProductPage, Article>
 {
     public async IAsyncEnumerable<Article> ProcessAsync(ProductPage page, CancellationToken ct)
     {
         yield return new Article(
-            Sku:      page.Document.Text(".sku"),
-            Brand:    page.Document.Text(".brand"),
-            Price:    page.Document.Number(".price"),
-            Category: page.ParentAs<CatalogPage>()?.Document.Text("h1"));
+            Sku:      Articles.Normalize(page.Sku),          // "OC 90" → "OC90"
+            Brand:    Brands.Normalize(page.Brand),          // "Mahle Original" → "MAHLE"
+            Price:    page.Price,
+            Category: page.ParentAs<CatalogPage>()?.Title);
     }
 }
 
@@ -187,13 +224,23 @@ public sealed class SitemapPage : XmlPage;
 ```csharp
 public class PostgresArticleSink(NpgsqlDataSource db) : ISink<Article>
 {
-    public async Task WriteAsync(Article item, CancellationToken ct) { /* upsert по Sku */ }
+    public async ValueTask WriteAsync(Article item, CancellationToken ct) { /* upsert по Sku */ }
 }
 
 public class SiteComLimiter : IRequestLimiter
 {
     public ValueTask<IDisposable> AcquireAsync(Request request, CancellationToken ct) { ... }
     public void OnResponse(Request request, Response response) { /* 429 → притормозить */ }
+}
+
+public class ShopValidator : IResponseValidator
+{
+    public ResponseVerdict Validate(Response response) => response switch
+    {
+        _ when Contains(response, "g-recaptcha")      => ResponseVerdict.Blocked("captcha"),
+        _ when Contains(response, "Товар не найден")  => ResponseVerdict.Reject("soft 404"),
+        _                                             => ResponseVerdict.Accept,
+    };
 }
 
 public class MyProxies : IProxyProvider { ... }
@@ -210,26 +257,42 @@ services.AddKumo(k => k
 
     .AddPipeline("autoparts", p =>
     {
-        var catalog = p.Crawl<CatalogSpider>(o => o
+        var site = p.Site("site", s => s
+            .Start<CatalogPage>("https://site.com/catalog")
             .UseLimiter<SiteComLimiter>()
             .UseProxyProvider<MyProxies>()
-            .UseUserAgentProvider<MyAgents>());
+            .UseUserAgentProvider<MyAgents>()
+            .Validate<ShopValidator>()
+            .Queue<ProductPage>(q => q.Priority(10).MaxRps(1)));    // карточки — раньше и медленнее
 
-        var links = catalog.Process<LinksExtractor, ProductLink>();          // ждёт весь каталог
+        site.Navigate<CatalogLinks>();                              // каталог, пагинация, карточки
 
-        var cards = links.Crawl<ProductSpider>(o => o
-            .UseLimiter<SiteComLimiter>()                                    // общий лимит с каталогом
-            .MaxRps(1)
-            .Streaming());
-
-        var articles = cards.Process<ArticleCardParser, Article>(o => o
+        var articles = site.Process<ArticleCardParser, Article>(o => o
             .Streaming()
             .Parallelism(4));
 
         articles.SaveTo<PostgresArticleSink>();
-        articles.SaveTo<CsvSink<Article>>(o => o.Named("csv-export"));
+
+        // простая логика — лямбдой, с обязательным именем
+        articles.Where("in-stock", a => a.Price > 0)
+                .Select("price-feed", a => new PriceFeedRow(a.Sku, a.Price))
+                .SaveTo<CsvSink<PriceFeedRow>>();
         articles.Process<PriceChangeDetector, PriceChange>()
                 .SaveTo<TelegramNotifier>();
+    })
+
+    // сайт, который стартует с данных другого этапа
+    .AddPipeline("cards-from-links", p =>
+    {
+        var catalog = p.Site("catalog", s => s.Start<CatalogPage>("https://site.com/catalog"));
+        catalog.Navigate<CatalogLinks>();
+        var links = catalog.Select("links", (ProductPage page) => new ProductLink(page.Url.ToString()));
+
+        var cards = p.Site("cards", s => s
+            .StartFrom(links, l => Request.Get<ProductPage>(l.Url))  // по умолчанию ждёт все ссылки
+            .UseLimiter<SiteComLimiter>());                          // общий лимит с каталогом
+
+        cards.Process<ArticleCardParser, Article>().SaveTo<PostgresArticleSink>();
     }));
 ```
 
@@ -240,39 +303,66 @@ var runner = app.Services.GetRequiredService<IKumoRunner>();
 
 var runId = await runner.StartAsync("autoparts");                  // новый run
 await runner.ResumeAsync(runId);                                   // продолжить после падения
-await runner.ReprocessAsync(runId, from: "parser-v2");             // только обработка по raw
+await runner.ReprocessAsync(runId, from: "parser-v2");             // только обработка по raw, без сети
 await runner.PinAsync(runId);                                      // не удалять по политике хранения
 ```
 
-### Тест процессора без сети и БД
+### Тесты без сети и БД
 
 ```csharp
-var page = Page.FromFile<ProductPage>("fixtures/product.html", url: "https://site.com/p/1");
-var items = await new ArticleCardParser().ProcessAsync(page, default).ToListAsync();
+using Kumo.Testing;
+
+// процессор
+var page = Page.FromFile<ProductPage>("Fixtures/product.html", "https://site.com/p/1");
+var items = await new ArticleCardParser().ProcessAsync(page, ct).ToListAsync(ct);
 Assert.Equal("0986452041", items[0].Sku);
+
+// навигатор — тот же процессор, на выходе запросы
+var catalog = Page.FromFile<CatalogPage>("Fixtures/catalog.html", "https://site.com/catalog");
+var requests = await new CatalogLinks().ProcessAsync(catalog, ct).ToListAsync(ct);
+Assert.Contains(requests, r => r.PageType == typeof(ProductPage));
 ```
+
+## Сэмпл
+
+`src/Kumo.Samples.Shop` — тестовый магазин webscraper.io (статическая версия):
+главная → категория → листинг с пагинацией → карточка товара. Навигаторы `HomeLinks`, `CategoryLinks`,
+`ListingLinks` и процессор `ProductProcessor`. Тесты в `Kumo.Samples.Shop.Tests` работают на сохранённых
+страницах из `Fixtures/` и служат образцом тестирования своих скраперов.
 
 ## На будущее
 
 Дизайн всё это допускает; ядро ради этого менять не придётся.
 
-- Мульти-нодовость: Redis-лимитер, `FOR UPDATE SKIP LOCKED`, `LISTEN/NOTIFY`.
-- JS-рендеринг: `IFetcher` на Playwright.
+- Мульти-нодовость: очередь по типу страницы как единица распределения, Redis-лимитер,
+  `FOR UPDATE SKIP LOCKED`, `LISTEN/NOTIFY`.
+- JS-рендеринг: `IFetcher` на Playwright, включается для очереди отдельного типа страницы.
 - robots.txt, повторный обход по расписанию.
+- Внешняя запись в очередь (список артикулов из файла → `Queue<SearchPage>`).
 - Разбивка потоков по ключу (`hash(key) % n`).
 - Смена `Parallelism` внутри run: старые потоки добегают до общей точки, затем новое n.
 - SQLite как второе хранилище.
-- **Декларативные правила навигации.** `RuleSpider` описывает навигацию правилами
-  (селекторы или шаблоны URL) и сам генерирует обработчик с обычными `Follow`,
-  поэтому движок о правилах не знает. Подходит для типовых сайтов «каталог → пагинация → карточки»;
-  позже правила можно хранить в конфиге. Сложные случаи (JSON API, формы, ветвление) — обычный спайдер.
+- **Быстрый разбор HTML.** AngleSharp строит полный DOM: ~0.4 мс и ~300–400 КБ аллокаций на страницу
+  в 30 КБ (DOM в 10–15 раз больше HTML). При обходе это не важно, при перепарсинге больших run'ов — важно.
+  Оба варианта — отдельные форматы страниц рядом с `HtmlPage`, выбираются для каждого типа страницы:
+  - **свой индекс тегов** (`FastHtmlPage`): токенизатор + плоский список тегов со ссылками на исходную
+    строку, без объекта на узел; все CSS-селекторы, свойства страницы остаются ленивыми.
+    Ожидаемо в 10–20 раз меньше памяти и в несколько раз быстрее;
+  - **потоковое извлечение** (`StreamHtmlPage`): один проход по токенам, DOM не строится. Пути объявляются
+    заранее атрибутами на свойствах страницы (`[Text(".caption .title")]`), план строится один раз на тип.
+    Только селекторы, решаемые «до» элемента (потомок/ребёнок, классы, id, атрибуты, `:nth-child`, `+`, `~`);
+    без `:has`, `:last-child`, `:nth-last-child` и навигации от найденного элемента. Главная сложность —
+    эмуляция правил HTML5 для кривой разметки (неявные закрытия тегов, таблицы).
+- **Разбор один раз на всех потребителей.** Сейчас каждый потребитель разбирает страницу сам.
+  Вариант A — кеш разобранных страниц по `(run, seq)` с общим разбором для одновременных запросов,
+  бюджетом памяти и TTL; работает при любом порядке, экономит, когда потребители идут вместе.
+  Вариант B — общий читатель для потребителей на одной позиции (отстающие догоняют сами).
+  Условие для обоих: документ только для чтения. Решать по метрике повторных разборов в статистике run.
+- **Декларативные правила навигации** — навигатор, собранный из правил (селекторы или шаблоны URL)
+  вместо класса. Движок видит обычный навигатор. Подходит для типовых сайтов «каталог → пагинация → карточки».
 
   ```csharp
-  public class CatalogSpider : RuleSpider
-  {
-      protected override void Rules(SpiderRules s) => s
-          .Start("https://site.com/catalog")
-          .Navigate(".next")                        // или по URL: .Navigate("/catalog?page=*")
-          .Collect<CatalogItemPage>(".product a");  // или по URL: .Collect<ProductPage>("/product/*")
-  }
+  site.Navigate<ListingPage>(r => r
+      .Follow<ProductPage>(".thumbnail a.title")
+      .Follow<ListingPage>("a.page-link[rel=next]"));
   ```

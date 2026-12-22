@@ -14,7 +14,7 @@
     <Authors>Diyar Tashliyan</Authors>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>
     <PackageReadmeFile>README.md</PackageReadmeFile>
-    <PackageTags>scraping;crawler;spider;pipeline</PackageTags>
+    <PackageTags>scraping;crawler;scraper;pipeline</PackageTags>
     <IsPackable>false</IsPackable>
   </PropertyGroup>
 </Project>

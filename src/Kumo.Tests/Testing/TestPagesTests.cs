@@ -27,13 +27,12 @@ public sealed class TestPagesTests
 	}
 
 	[Fact]
-	public void Page_is_a_leaf_with_parent()
+	public void Page_has_request_and_parent()
 	{
 		using var parent = Page.FromString<CatalogPage>("<h1>Bosch</h1>", "https://shop.test/bosch");
 		using var page = Page.FromString<ItemPage>("<b>OC90</b>", "https://shop.test/p/1", parent: parent);
 
 		Assert.Equal(typeof(ItemPage), page.Response.Request.PageType);
-		Assert.Null(page.Response.Request.Handler);
 		Assert.Equal("Bosch", page.ParentAs<CatalogPage>()?.Document.Text("h1"));
 	}
 
