@@ -152,7 +152,7 @@ public class ArticleCardParser : IProcessor<ProductPage, Article>
         yield return new Article(
             Sku:      page.Document.Text(".sku"),
             Brand:    page.Document.Text(".brand"),
-            Price:    page.Document.Decimal(".price"),
+            Price:    page.Document.Number(".price"),
             Category: page.ParentAs<CatalogPage>()?.Document.Text("h1"));
     }
 }

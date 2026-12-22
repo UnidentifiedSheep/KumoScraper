@@ -12,4 +12,7 @@
   <ItemGroup>
     <InternalsVisibleTo Include="Kumo.Tests" />
   </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="AngleSharp" />
+  </ItemGroup>
 </Project>
