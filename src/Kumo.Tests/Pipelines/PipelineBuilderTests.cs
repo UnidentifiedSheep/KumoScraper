@@ -212,6 +212,35 @@ public sealed class PipelineBuilderTests
 	}
 
 	[Fact]
+	public void Definition_classes_are_added_by_type_or_instance_and_known_by_type()
+	{
+		var builder = new KumoBuilder()
+			.AddPipeline<ShopDefinition>()
+			.AddPipeline(new NamedDefinition("other"))
+			.AddPipeline("lambda", p => p.Site("shop"))
+			.RunOnStart<ShopDefinition>();
+
+		var pipelines = new KumoPipelines(builder.Build(), builder.Definitions);
+
+		Assert.Equal(["lambda", "other", "shop-v1"], pipelines.All.Select(p => p.Name).Order(StringComparer.Ordinal));
+		Assert.Equal("shop-v1", pipelines.NameOf<ShopDefinition>());
+		Assert.Equal("other", pipelines.NameOf<NamedDefinition>());
+		Assert.Equal("shop-v1", Assert.Single(builder.Starts).Pipeline);
+		Assert.Throws<ArgumentException>(() => pipelines.NameOf<UnusedDefinition>());
+	}
+
+	[Fact]
+	public void Stable_names_must_be_unique_whoever_takes_them()
+	{
+		var error = Assert.Throws<ArgumentException>(() => new KumoBuilder().AddPipeline<ShopDefinition>().AddPipeline(new NamedDefinition("shop-v1")));
+		Assert.Contains("already taken by ShopDefinition", error.Message, StringComparison.Ordinal);
+
+		Assert.Throws<ArgumentException>(() => new KumoBuilder().AddPipeline("shop-v1", _ => { }).AddPipeline<ShopDefinition>());
+		Assert.Throws<ArgumentException>(() => new KumoBuilder().AddPipeline<ShopDefinition>().AddPipeline<ShopDefinition>());
+		Assert.Throws<ArgumentException>(() => new KumoBuilder().AddPipeline<ShopDefinition>().RunOnStart<UnusedDefinition>().Build());
+	}
+
+	[Fact]
 	public void Add_kumo_twice_fails()
 	{
 		var services = new Microsoft.Extensions.DependencyInjection.ServiceCollection().AddKumo(k => k.AddPipeline("a", _ => { }));
@@ -237,7 +266,7 @@ public sealed class PipelineBuilderTests
 		Assert.DoesNotContain(typeof(Request), types);
 	}
 
-	private static PipelineDefinition Build(Action<PipelineBuilder> configure)
+	private static PipelinePlan Build(Action<PipelineBuilder> configure)
 		=> Assert.Single(new KumoBuilder().AddPipeline("test", configure).Build());
 
 	public sealed class TitlePage : HtmlPage
@@ -246,6 +275,27 @@ public sealed class PipelineBuilderTests
 	}
 
 	public sealed record Unused(int Value);
+
+	public sealed class ShopDefinition : IPipelineDefinition
+	{
+		public string StableName => "shop-v1";
+
+		public void Define(PipelineBuilder pipeline) => pipeline.Site("shop").Process<TitleProcessor, Title>();
+	}
+
+	public sealed class NamedDefinition(string name) : IPipelineDefinition
+	{
+		public string StableName => name;
+
+		public void Define(PipelineBuilder pipeline) => pipeline.Site("shop");
+	}
+
+	public sealed class UnusedDefinition : IPipelineDefinition
+	{
+		public string StableName => "unused";
+
+		public void Define(PipelineBuilder pipeline) => pipeline.Site("shop");
+	}
 
 	public sealed class TitleSink : ISink<Title>
 	{

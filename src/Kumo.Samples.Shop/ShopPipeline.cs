@@ -6,16 +6,19 @@ using Kumo.Samples.Shop.Pages;
 
 namespace Kumo.Samples.Shop;
 
-public static class ShopPipeline
+/// <param name="site">Lets tests answer from saved pages instead of the network.</param>
+public sealed class ShopPipeline(ISink<Product> products, Action<SiteOptions>? site = null) : IPipelineDefinition
 {
-	public const string Name = "shop";
+	public const string Site = "shop";
 	public const string Home = "https://webscraper.io/test-sites/e-commerce/static";
 
-	public static void Configure(PipelineBuilder pipeline, ISink<Product> products, Action<SiteOptions>? site = null)
+	public string StableName => "shop";
+
+	public void Define(PipelineBuilder pipeline)
 	{
 		ArgumentNullException.ThrowIfNull(pipeline);
 
-		var shop = pipeline.Site(Name, options =>
+		var shop = pipeline.Site(Site, options =>
 		{
 			options.Start<HomePage>(Home);
 			site?.Invoke(options);

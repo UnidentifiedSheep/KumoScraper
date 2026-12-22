@@ -40,7 +40,7 @@ public sealed class PipelineBuilder
 
 	internal void Add(StepDefinition step) => _steps.Add(step);
 
-	internal PipelineDefinition Build()
+	internal PipelinePlan Build()
 	{
 		var duplicates = _steps.GroupBy(s => s.Name).Where(g => g.Count() > 1).Select(g => g.Key).ToList();
 		if (duplicates.Count > 0)
@@ -48,6 +48,6 @@ public sealed class PipelineBuilder
 				$"Pipeline '{Name}' has steps with the same name: {string.Join(", ", duplicates)}; use Named.");
 
 		StageGraph.EnsureNoCycles(Name, _steps);
-		return new PipelineDefinition(Name, _sites, _steps, _retention);
+		return new PipelinePlan(Name, _sites, _steps, _retention);
 	}
 }

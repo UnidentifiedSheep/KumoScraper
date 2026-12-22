@@ -8,7 +8,7 @@ namespace Kumo.Running;
 internal static class KumoTypes
 {
 	/// <summary>Plus every concrete page type of their assemblies: pages only requested show up in no signature.</summary>
-	public static TypeRegistry Create(IEnumerable<PipelineDefinition> pipelines, IEnumerable<Type>? registered = null)
+	public static TypeRegistry Create(IEnumerable<PipelinePlan> pipelines, IEnumerable<Type>? registered = null)
 	{
 		var list = pipelines.ToList();
 		var used = list.SelectMany(p => p.Sites.SelectMany(s => s.StartRequests.Select(r => r.PageType)))

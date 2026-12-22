@@ -7,7 +7,7 @@ internal sealed class StageTracker
 {
 	private readonly Dictionary<StageKey, TaskCompletionSource> _stages;
 
-	public StageTracker(PipelineDefinition pipeline)
+	public StageTracker(PipelinePlan pipeline)
 	{
 		_stages = pipeline.Sites.Select(s => StageKey.OfSite(s.Name))
 			.Concat(pipeline.Steps.Select(s => StageKey.OfStep(s.Name)))

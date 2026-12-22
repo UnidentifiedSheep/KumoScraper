@@ -406,6 +406,31 @@ public sealed class KumoRunnerTests
 	}
 
 	[Fact]
+	public async Task Pipeline_defined_by_a_class_runs_and_resumes_by_its_type()
+	{
+		var http = new FakeHttp().On("https://shop.test/a", Ok("<h1>hello</h1>"));
+		var sink = new ListSink();
+		var provider = new ServiceCollection()
+			.AddSingleton(new KumoOptions { PollInterval = Poll })
+			.AddSingleton(new DomainRateLimiterOptions { MinDelay = TimeSpan.Zero })
+			.AddKumoSqliteInMemory()
+			.AddKumo(k => k.AddPipeline(new ShoutDefinition(http, sink)))
+			.BuildServiceProvider();
+		await using (provider)
+		{
+			await provider.MigrateKumoAsync(Token);
+			var runner = provider.GetRequiredService<IKumoRunner>();
+
+			var run = await runner.RunAsync<ShoutDefinition>(Token);
+
+			Assert.Equal(("shouts", RunStatus.Completed), (run.Pipeline, run.Status));
+			Assert.Equal([new Shout("HELLO")], sink.Items);
+			await Assert.ThrowsAsync<InvalidOperationException>(() => runner.ResumeAsync<ShoutDefinition>(Token));
+			Assert.Equal(0, await runner.CleanupAsync<ShoutDefinition>(Token));
+		}
+	}
+
+	[Fact]
 	public async Task Unknown_pipeline_throws()
 	{
 		await using var provider = await BuildAsync(new FakeHttp(), p => p.Site(Site));
@@ -505,6 +530,17 @@ public sealed class KumoRunnerTests
 	}
 
 	public sealed record Title(string Value);
+
+	private sealed class ShoutDefinition(FakeHttp http, ListSink sink) : IPipelineDefinition
+	{
+		public string StableName => "shouts";
+
+		public void Define(PipelineBuilder pipeline)
+			=> pipeline.Site(Site, s => Configure(s, http).Start<TitlePage>("https://shop.test/a"))
+				.Process<TitleProcessor, Title>()
+				.Process<ShoutProcessor, Shout>()
+				.SaveTo(sink);
+	}
 
 	public sealed record Shout(string Value);
 

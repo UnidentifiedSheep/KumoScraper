@@ -13,8 +13,8 @@ builder.Logging.AddFilter("Microsoft.EntityFrameworkCore", LogLevel.Warning).Add
 builder.Services
 	.AddKumoSqlite("shop.db")
 	.AddKumo(k => k
-		.AddPipeline(ShopPipeline.Name, p => ShopPipeline.Configure(p, products))
-		.RunOnStart(ShopPipeline.Name, o => o.StopApplicationWhenDone = true));
+		.AddPipeline(new ShopPipeline(products))
+		.RunOnStart<ShopPipeline>(o => o.StopApplicationWhenDone = true));
 
 using var host = builder.Build();
 await host.Services.MigrateKumoAsync();

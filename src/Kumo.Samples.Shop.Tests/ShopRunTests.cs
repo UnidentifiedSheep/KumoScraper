@@ -30,14 +30,14 @@ public sealed class ShopRunTests
 			.AddSingleton(new KumoOptions { PollInterval = TimeSpan.FromMilliseconds(50) })
 			.AddSingleton(new DomainRateLimiterOptions { MinDelay = TimeSpan.Zero })
 			.AddKumoSqliteInMemory()
-			.AddKumo(k => k.AddPipeline(ShopPipeline.Name, p => ShopPipeline.Configure(p, products, site => site
+			.AddKumo(k => k.AddPipeline(new ShopPipeline(products, site => site
 				.SetHttpHandler(() => new SavedPages())
 				.PollInterval = TimeSpan.FromMilliseconds(50))));
 
 		await using var provider = services.BuildServiceProvider();
 		await provider.MigrateKumoAsync(Token);
 
-		var run = await provider.GetRequiredService<IKumoRunner>().RunAsync(ShopPipeline.Name, Token);
+		var run = await provider.GetRequiredService<IKumoRunner>().RunAsync<ShopPipeline>(Token);
 
 		Assert.Equal(RunStatus.Completed, run.Status);
 		var product = Assert.Single(products.Items);
@@ -47,7 +47,7 @@ public sealed class ShopRunTests
 		Assert.Equal($"{Fixture.Base}/product/31", product.Url);
 
 		// Everything not saved answered 404 and was rejected, not retried.
-		var counts = await provider.GetRequiredService<IKumoStore>().CountAsync(run.Id, ShopPipeline.Name, Token);
+		var counts = await provider.GetRequiredService<IKumoStore>().CountAsync(run.Id, ShopPipeline.Site, Token);
 		Assert.Equal((0, 0, 0), (counts.Pending, counts.Leased, counts.Failed));
 		Assert.Equal(Pages.Count, counts.Done);
 	}

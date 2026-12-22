@@ -421,10 +421,10 @@ public class MyAgents  : IUserAgentProvider { ... }
 services.AddKumoPostgres(configuration);      // или AddKumoSqlite(configuration) / AddKumoSqlite("kumo.db") / AddKumoSqliteInMemory()
 
 services.AddKumo(k => k
-    .Retention(r => r.KeepLastRuns(10).KeepFor(TimeSpan.FromDays(30)))
-
     .AddPipeline("autoparts", p =>
     {
+        p.KeepLastRuns(10).KeepFor(TimeSpan.FromDays(30));
+
         var site = p.Site("site", s => s
             .Start<CatalogPage>("https://site.com/catalog")
             .SetLimiter<SiteComLimiter>()
@@ -458,13 +458,32 @@ services.AddKumo(k => k
         catalog.Navigate<CatalogLinks>();
         var links = catalog.Select("links", (ProductPage page) => new ProductLink(page.Url.ToString()));
 
-        var cards = p.Site("cards", s => s
-            .StartFrom(links, l => Request.Get<ProductPage>(l.Url))  // по умолчанию ждёт все ссылки
-            .SetLimiter<SiteComLimiter>());                          // общий лимит с каталогом
-
-        cards.Process<ArticleCardParser, Article>().SaveTo<PostgresArticleSink>();
+        p.Site("cards", s => s.SetLimiter<SiteComLimiter>())        // общий лимит с каталогом
+            .StartFrom(links, l => Request.Get<ProductPage>(l.Url))   // по умолчанию ждёт все ссылки
+            .Process<ArticleCardParser, Article>()
+            .SaveTo<PostgresArticleSink>();
     }));
 ```
+
+**Пайплайн классом** — основной способ; лямбда остаётся для тестов и разовых скриптов:
+```csharp
+public sealed class AutopartsPipeline : IPipelineDefinition
+{
+    public string StableName => "autoparts";     // хранится с run'ами, при переименовании класса не меняется
+
+    public void Define(PipelineBuilder p) => p.Site("site", ...).Navigate<CatalogLinks>()...;
+}
+
+services.AddKumo(k => k
+    .AddPipeline<AutopartsPipeline>()            // или AddPipeline(new ShopPipeline(sink)) с параметрами
+    .RunOnStart<AutopartsPipeline>());
+
+await runner.RunAsync<AutopartsPipeline>();      // так же ResumeAsync<T>, CleanupAsync<T>
+```
+- Имя пайплайна уникально, кто бы его ни занял (класс или лямбда): повтор — ошибка с обоими владельцами.
+  Тип дважды и `RunAsync<T>` для незарегистрированного типа — тоже ошибки.
+- `Define` вызывается при регистрации сервисов, провайдера ещё нет: определение описывает схему,
+  зависимости из DI получают процессоры и sink'и.
 
 ### Запуск
 

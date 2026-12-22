@@ -31,6 +31,22 @@ internal sealed partial class KumoRunner(
 		return await ExecuteAsync(definition, run, releaseLeases: false, cancellationToken).ConfigureAwait(false);
 	}
 
+	public Task<RunInfo> RunAsync<TDefinition>(CancellationToken cancellationToken = default)
+		where TDefinition : IPipelineDefinition
+		=> RunAsync(pipelines.NameOf<TDefinition>(), cancellationToken);
+
+	public Task<RunInfo> ResumeAsync<TDefinition>(CancellationToken cancellationToken = default)
+		where TDefinition : IPipelineDefinition
+		=> ResumeAsync(pipelines.NameOf<TDefinition>(), cancellationToken);
+
+	public Task<RunInfo> ResumeAsync<TDefinition>(ResumeOptions options, CancellationToken cancellationToken = default)
+		where TDefinition : IPipelineDefinition
+		=> ResumeAsync(pipelines.NameOf<TDefinition>(), options, cancellationToken);
+
+	public Task<int> CleanupAsync<TDefinition>(CancellationToken cancellationToken = default)
+		where TDefinition : IPipelineDefinition
+		=> CleanupAsync(pipelines.NameOf<TDefinition>(), cancellationToken);
+
 	public Task<RunInfo> ResumeAsync(Guid runId, CancellationToken cancellationToken = default)
 		=> ResumeAsync(runId, new ResumeOptions(), cancellationToken);
 
@@ -65,7 +81,7 @@ internal sealed partial class KumoRunner(
 		return await ExecuteAsync(definition, run, options.ReleaseLeases, cancellationToken).ConfigureAwait(false);
 	}
 
-	private async Task<RunInfo> ExecuteAsync(PipelineDefinition definition, RunInfo run, bool releaseLeases, CancellationToken cancellationToken)
+	private async Task<RunInfo> ExecuteAsync(PipelinePlan definition, RunInfo run, bool releaseLeases, CancellationToken cancellationToken)
 	{
 		if (!_active.TryAdd(run.Id, 0))
 			throw new InvalidOperationException($"Run {run.Id} is already running in this process.");
@@ -203,7 +219,7 @@ internal sealed partial class KumoRunner(
 	}
 
 	// Neither the summary nor the cleanup may change how the run ended.
-	private async Task AfterRunAsync(PipelineDefinition definition, Guid runId, ILoggerFactory logging)
+	private async Task AfterRunAsync(PipelinePlan definition, Guid runId, ILoggerFactory logging)
 	{
 		var logger = logging.CreateLogger<KumoRunner>();
 		if (logger.IsEnabled(LogLevel.Information))
@@ -272,7 +288,7 @@ internal sealed partial class KumoRunner(
 			failures,
 			partition);
 
-	private async Task EnqueueStartAsync(Guid runId, PipelineDefinition definition, CancellationToken cancellationToken)
+	private async Task EnqueueStartAsync(Guid runId, PipelinePlan definition, CancellationToken cancellationToken)
 	{
 		var transaction = await store.BeginAsync(runId, cancellationToken).ConfigureAwait(false);
 		await using (transaction.ConfigureAwait(false))
@@ -288,7 +304,7 @@ internal sealed partial class KumoRunner(
 	/// <summary>Marks what became complete, from sources to consumers, until a pass changes nothing.</summary>
 	private async Task AdvanceAsync(
 		Guid runId,
-		PipelineDefinition definition,
+		PipelinePlan definition,
 		IReadOnlyList<JournalConsumer> consumers,
 		StageTracker stages,
 		CancellationToken cancellationToken)
@@ -371,7 +387,7 @@ internal sealed partial class KumoRunner(
 			await fetcher.ReleaseLeasesAsync(runId).ConfigureAwait(false);
 	}
 
-	private async Task ReleaseAllLeasesAsync(Guid runId, PipelineDefinition definition, CancellationToken cancellationToken)
+	private async Task ReleaseAllLeasesAsync(Guid runId, PipelinePlan definition, CancellationToken cancellationToken)
 	{
 		foreach (var site in definition.Sites)
 		{

@@ -2,7 +2,7 @@ using Kumo.Fetching;
 
 namespace Kumo.Pipelines;
 
-internal sealed record PipelineDefinition(
+internal sealed record PipelinePlan(
 	string Name,
 	IReadOnlyList<SiteOptions> Sites,
 	IReadOnlyList<StepDefinition> Steps,

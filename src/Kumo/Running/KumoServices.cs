@@ -23,7 +23,7 @@ public static class KumoServices
 		configure(builder);
 		var pipelines = builder.Build();
 
-		services.AddSingleton(new KumoPipelines(pipelines));
+		services.AddSingleton(new KumoPipelines(pipelines, builder.Definitions));
 		services.TryAddSingleton(_ => KumoTypes.Create(pipelines, builder.Types));
 		services.TryAddSingleton(new KumoOptions());
 		services.TryAddSingleton(new DomainRateLimiterOptions());
