@@ -147,6 +147,7 @@ internal sealed partial class KumoRunner(
 			store,
 			definition.Name,
 			logging.CreateLogger<FailurePolicy>());
+		RunInfo? finished = null;
 
 		// Everything after the run exists is inside the try: whatever fails, the run gets a final status.
 		try
@@ -222,12 +223,13 @@ internal sealed partial class KumoRunner(
 			if (failures.Stopped.IsFaulted)
 				await failures.Stopped.ConfigureAwait(false);
 
-			await StopAsync(stop, loops, fetchers, run.Id).ConfigureAwait(false);
+			await StopAsync(stop, loops, fetchers, run.Id, logging).ConfigureAwait(false);
 			await store.SetRunStatusAsync(run.Id, RunStatus.Completed, cancellationToken).ConfigureAwait(false);
+			finished = await store.GetRunAsync(run.Id, cancellationToken).ConfigureAwait(false);
 		}
 		catch (Exception e)
 		{
-			await StopAsync(stop, loops, fetchers, run.Id).ConfigureAwait(false);
+			await StopAsync(stop, loops, fetchers, run.Id, logging).ConfigureAwait(false);
 			var status = e is OperationCanceledException && cancellationToken.IsCancellationRequested ? RunStatus.Cancelled : RunStatus.Failed;
 			await store.SetRunStatusAsync(run.Id, status, CancellationToken.None).ConfigureAwait(false);
 			throw;
@@ -235,11 +237,11 @@ internal sealed partial class KumoRunner(
 		finally
 		{
 			await consumers.Concat<object>(fetchers).DisposeAllAsync().ConfigureAwait(false);
+			await LogSummaryAsync(run.Id, logging).ConfigureAwait(false);
 			_active.TryRemove(run.Id, out _);
-			await AfterRunAsync(definition, run.Id, logging).ConfigureAwait(false);
 		}
 
-		return (await store.GetRunAsync(run.Id, cancellationToken).ConfigureAwait(false))!;
+		return finished ?? throw new InvalidOperationException($"Run {run.Id} was deleted while it ran.");
 	}
 
 	public Task PinAsync(Guid runId, CancellationToken cancellationToken = default)
@@ -285,25 +287,13 @@ internal sealed partial class KumoRunner(
 		return new RunStats(run.Id, run.Pipeline, run.Status, duration, sites, steps, failures.Sum(f => f.Count));
 	}
 
-	// Neither the summary nor the cleanup may change how the run ended.
-	private async Task AfterRunAsync(PipelinePlan definition, Guid runId, ILoggerFactory logging)
+	// The summary may not change how the run ended.
+	private async Task LogSummaryAsync(Guid runId, ILoggerFactory logging)
 	{
 		var logger = logging.CreateLogger<KumoRunner>();
-		if (logger.IsEnabled(LogLevel.Information))
-			await LogSummaryAsync(logger, runId).ConfigureAwait(false);
+		if (!logger.IsEnabled(LogLevel.Information))
+			return;
 
-		try
-		{
-			await CleanupAsync(definition.Name, CancellationToken.None).ConfigureAwait(false);
-		}
-		catch (Exception e)
-		{
-			LogAfterRunFailed(logger, e, "cleanup", runId);
-		}
-	}
-
-	private async Task LogSummaryAsync(ILogger logger, Guid runId)
-	{
 		try
 		{
 			var stats = await GetStatsAsync(runId, CancellationToken.None).ConfigureAwait(false);
@@ -315,7 +305,7 @@ internal sealed partial class KumoRunner(
 		}
 		catch (Exception e)
 		{
-			LogAfterRunFailed(logger, e, "summary", runId);
+			LogSummaryFailed(logger, e, runId);
 		}
 	}
 
@@ -441,7 +431,13 @@ internal sealed partial class KumoRunner(
 		return progress;
 	}
 
-	private static async Task StopAsync(CancellationTokenSource stop, IReadOnlyList<Task> loops, IReadOnlyList<SiteFetcher> fetchers, Guid runId)
+	// Never throws: whatever happens here, the run still gets its final status.
+	private static async Task StopAsync(
+		CancellationTokenSource stop,
+		IReadOnlyList<Task> loops,
+		IReadOnlyList<SiteFetcher> fetchers,
+		Guid runId,
+		ILoggerFactory logging)
 	{
 		await stop.CancelAsync().ConfigureAwait(false);
 		try
@@ -450,6 +446,10 @@ internal sealed partial class KumoRunner(
 		}
 		catch (OperationCanceledException)
 		{
+		}
+		catch (Exception e)
+		{
+			LogStopFailed(logging.CreateLogger<KumoRunner>(), e, runId);
 		}
 
 		foreach (var fetcher in fetchers)
@@ -495,6 +495,9 @@ internal sealed partial class KumoRunner(
 		string items,
 		int failures);
 
-	[LoggerMessage(Level = LogLevel.Warning, Message = "The {Part} after run {RunId} failed; the run itself is not affected.")]
-	private static partial void LogAfterRunFailed(ILogger logger, Exception exception, string part, Guid runId);
+	[LoggerMessage(Level = LogLevel.Warning, Message = "The summary of run {RunId} failed; the run itself is not affected.")]
+	private static partial void LogSummaryFailed(ILogger logger, Exception exception, Guid runId);
+
+	[LoggerMessage(Level = LogLevel.Error, Message = "A loop of run {RunId} failed while the run was stopping.")]
+	private static partial void LogStopFailed(ILogger logger, Exception exception, Guid runId);
 }

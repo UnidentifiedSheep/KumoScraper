@@ -10,6 +10,9 @@ internal sealed partial class FailurePolicy(IKumoExceptionHandler handler, IKumo
 {
 	private const int MaxError = 8000;
 
+	// The longest wait a timer takes; a longer one would crash the loop that waits.
+	private static readonly TimeSpan MaxDelay = TimeSpan.FromDays(49);
+
 	private readonly TaskCompletionSource _stopped = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
 	/// <summary>Faults with the exception that stopped the run.</summary>
@@ -42,6 +45,9 @@ internal sealed partial class FailurePolicy(IKumoExceptionHandler handler, IKumo
 			LogHandlerFailed(logger, e, kind, stage);
 			decision = FailureDecision.Stop;
 		}
+
+		if (decision.Action == FailureAction.Retry && decision.Delay > MaxDelay)
+			decision = FailureDecision.Retry(MaxDelay);
 
 		Log(failure, decision);
 		if (decision.Action == FailureAction.Stop)

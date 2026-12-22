@@ -33,9 +33,10 @@ public sealed class DefaultKumoExceptionHandler(DefaultKumoExceptionHandlerOptio
 				: FailureDecision.Stop,
 		};
 
+	// In ticks as a double, so a long first delay cannot overflow TimeSpan.
 	private static TimeSpan Backoff(TimeSpan first, int attempt, TimeSpan max)
 	{
-		var delay = first * Math.Pow(2, Math.Min(attempt - 1, 30));
-		return delay < max ? delay : max;
+		var ticks = first.Ticks * Math.Pow(2, Math.Min(attempt - 1, 30));
+		return ticks < max.Ticks ? TimeSpan.FromTicks((long)ticks) : max;
 	}
 }

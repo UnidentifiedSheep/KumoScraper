@@ -77,13 +77,21 @@ internal sealed partial class SiteFetcher : IAsyncDisposable
 	/// <summary>Disposes what was created for this run (fetcher, classifiers, strategy); shared services stay.</summary>
 	public ValueTask DisposeAsync() => _owned.DisposeAllAsync();
 
-	/// <summary>After a stop: leases of requests left unfinished are ours, so nobody has to wait for them to expire.</summary>
+	/// <summary>After a stop leases left unfinished are ours to give back; never throws, an unreleased lease just expires.</summary>
 	public async Task ReleaseLeasesAsync(Guid runId)
 	{
 		foreach (var (id, leasedUntil) in _leased)
 		{
-			await _store.RunAsync(runId, tx => tx.ReleaseAsync(id, leasedUntil, CancellationToken.None), CancellationToken.None)
-				.ConfigureAwait(false);
+			try
+			{
+				await _store.RunAsync(runId, tx => tx.ReleaseAsync(id, leasedUntil, CancellationToken.None), CancellationToken.None)
+					.ConfigureAwait(false);
+			}
+			catch (Exception e)
+			{
+				LogReleaseFailed(_logger, e, id, _site.Name);
+			}
+
 			_leased.TryRemove(id, out _);
 		}
 	}
@@ -178,6 +186,9 @@ internal sealed partial class SiteFetcher : IAsyncDisposable
 
 	private void LogFailure(QueuedRequest request, Exception exception)
 		=> LogRequestFailed(_logger, exception, request.Id, request.Request.Url, _site.Name);
+
+	[LoggerMessage(Level = LogLevel.Warning, Message = "The lease of request {RequestId} of site {Site} could not be released; it comes back when the lease expires.")]
+	private static partial void LogReleaseFailed(ILogger logger, Exception exception, long requestId, string site);
 
 	[LoggerMessage(Level = LogLevel.Error, Message = "Request {RequestId} ({Url}) of site {Site} failed; it comes back when its lease expires.")]
 	private static partial void LogRequestFailed(ILogger logger, Exception exception, long requestId, Uri url, string site);

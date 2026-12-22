@@ -203,8 +203,9 @@ Kumo.Storage.Postgres — провайдер Postgres
   после сайта — при сборке пайплайна.
 - **Хранение:** `p.KeepLastRuns(10).KeepFor(TimeSpan.FromDays(30))` на пайплайне. Run хранится, пока
   выполнено хотя бы одно заданное правило (после простоя последние N не пропадут); без правил хранится всё.
-  Никогда не удаляются закреплённые (`PinAsync`/`UnpinAsync`), `Running` и самый последний run пайплайна.
-  Применяется после каждого run'а и вручную через `CleanupAsync(pipeline)`; сбой очистки — warning.
+  Никогда не удаляются закреплённые (`PinAsync`/`UnpinAsync`), `Running`, идущие в этом процессе и самый
+  последний run пайплайна. Применяется только по запросу — `CleanupAsync(pipeline)`; автоматический запуск
+  по расписанию — отдельный hosted service (план).
 - **Статистика:** `GetStatsAsync(runId)` — длительность, счётчики очередей по сайтам, выход процессоров
   и пропуски по шагам, число сбоев. В конце run'а — сводка одной строкой в лог (Information).
 - **Обработчик исключений** `IKumoExceptionHandler` (заменяемый через DI; `DefaultKumoExceptionHandler`
@@ -498,7 +499,7 @@ await runner.ResumeAsync(run.Id, new ResumeOptions { ReleaseLeases = true }); //
 await runner.ReprocessAsync(runId);                                // отставшие шаги догоняют по raw, без сети
 await runner.ReprocessAsync(runId, from: "parser-v2");             // этот шаг и всё после него — заново
 await runner.PinAsync(runId);                                      // не удалять по политике хранения
-await runner.CleanupAsync("autoparts");                            // применить политику хранения сейчас
+await runner.CleanupAsync("autoparts");                            // удалить run'ы по политике хранения
 var stats = await runner.GetStatsAsync(runId);                     // очереди, выход шагов, сбои
 ```
 

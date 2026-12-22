@@ -130,6 +130,47 @@ public sealed class FailureHandlingTests
 	}
 
 	[Fact]
+	public async Task Retry_longer_than_a_timer_can_wait_still_lets_the_run_be_cancelled()
+	{
+		var handler = new ScriptedHandler(_ => FailureDecision.Retry(TimeSpan.FromDays(100)));
+		await using var provider = await BuildAsync(
+			p => p.Site(Site, Start("bad")).Process<KumoRunnerTests.TitleProcessor, Title>().SaveTo(new TitleSink()),
+			services => services.AddSingleton<IKumoExceptionHandler>(handler));
+		using var cancel = CancellationTokenSource.CreateLinkedTokenSource(Token);
+
+		var running = provider.GetRequiredService<IKumoRunner>().RunAsync("test", cancel.Token);
+		await Until(() => handler.Seen.Count > 0);
+		await cancel.CancelAsync();
+
+		await Assert.ThrowsAnyAsync<OperationCanceledException>(() => running.WaitAsync(TimeSpan.FromSeconds(10), Token));
+		Assert.Equal(RunStatus.Cancelled, (await provider.GetRequiredService<IKumoStore>().ListRunsAsync("test", Token))[0].Status);
+	}
+
+	[Fact]
+	public async Task Leases_that_cannot_be_released_on_stop_do_not_keep_the_run_from_its_status()
+	{
+		var gate = new TaskCompletionSource();
+		var http = new FakeHttp().On("https://shop.test/slow", async (request, token) =>
+		{
+			await gate.Task.WaitAsync(token);
+			return await Ok("<h1>slow</h1>")(request, token);
+		});
+		BreakableStore? store = null;
+		await using var provider = await BuildAsync(
+			p => p.Site(Site, s => Configure(s, http).Start<TitlePage>("https://shop.test/slow")),
+			services => services.AddSingleton(s => (IKumoStore)(store = BreakableStore.Create(ActivatorUtilities.CreateInstance<EfKumoStore>(s)))));
+		using var cancel = CancellationTokenSource.CreateLinkedTokenSource(Token);
+
+		var running = provider.GetRequiredService<IKumoRunner>().RunAsync("test", cancel.Token);
+		await Until(() => http.CallsTo("https://shop.test/slow") == 1);
+		store!.Transactions = false;
+		await cancel.CancelAsync();
+
+		await Assert.ThrowsAnyAsync<OperationCanceledException>(() => running.WaitAsync(TimeSpan.FromSeconds(10), Token));
+		Assert.Equal(RunStatus.Cancelled, (await store.ListRunsAsync("test", Token))[0].Status);
+	}
+
+	[Fact]
 	public async Task Failing_request_goes_back_to_the_queue_and_fails_after_its_attempts()
 	{
 		var http = new FakeHttp().On("https://shop.test/a", Status(HttpStatusCode.ServiceUnavailable));
@@ -172,6 +213,14 @@ public sealed class FailureHandlingTests
 
 			Configure(s, http);
 		};
+
+	private static async Task Until(Func<bool> condition)
+	{
+		using var timeout = CancellationTokenSource.CreateLinkedTokenSource(Token);
+		timeout.CancelAfter(TimeSpan.FromSeconds(10));
+		while (!condition())
+			await Task.Delay(10, timeout.Token);
+	}
 
 	private static SiteOptions Configure(SiteOptions site, FakeHttp http)
 	{
@@ -255,6 +304,42 @@ public sealed class FailureHandlingTests
 	{
 		public DateTimeOffset? NextAttempt(QueuedRequest request, ResponseVerdict verdict, DateTimeOffset now)
 			=> throw new InvalidOperationException("bug in the strategy");
+	}
+
+	// Refuses transactions once told to, as storage does when it goes down.
+	public class BreakableStore : DispatchProxy
+	{
+		private IKumoStore _inner = null!;
+
+		public bool Transactions { get; set; } = true;
+
+		public static BreakableStore Create(IKumoStore inner)
+		{
+			var store = DispatchProxy.Create<IKumoStore, BreakableStore>();
+			var breakable = (BreakableStore)(object)store;
+			breakable._inner = inner;
+			return breakable;
+		}
+
+		public Task<IReadOnlyList<RunInfo>> ListRunsAsync(string pipeline, CancellationToken cancellationToken)
+			=> _inner.ListRunsAsync(pipeline, cancellationToken);
+
+		protected override object? Invoke(MethodInfo? targetMethod, object?[]? args)
+		{
+			ArgumentNullException.ThrowIfNull(targetMethod);
+
+			if (targetMethod.Name == nameof(IKumoStore.BeginAsync) && !Transactions)
+				return Task.FromException<IKumoTransaction>(new IOException("storage is down"));
+
+			try
+			{
+				return targetMethod.Invoke(_inner, args);
+			}
+			catch (TargetInvocationException e) when (e.InnerException is not null)
+			{
+				throw e.InnerException;
+			}
+		}
 	}
 
 	// Fails the first reads of journals and queues, as storage does when it blinks.

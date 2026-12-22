@@ -28,7 +28,7 @@ public sealed class RunHousekeepingTests
 	private static CancellationToken Token => TestContext.Current.CancellationToken;
 
 	[Fact]
-	public async Task Older_runs_are_deleted_after_a_run_unless_pinned()
+	public async Task Runs_are_deleted_only_on_request_and_pinned_ones_stay()
 	{
 		await using var provider = await BuildAsync(p => Titles(p.KeepLastRuns(2), new TitleSink(), "a"));
 		var runner = provider.GetRequiredService<IKumoRunner>();
@@ -39,6 +39,8 @@ public sealed class RunHousekeepingTests
 		for (var i = 0; i < 3; i++)
 			await runner.RunAsync("test", Token);
 
+		Assert.Equal(4, (await store.ListRunsAsync("test", Token)).Count);
+		Assert.Equal(1, await runner.CleanupAsync("test", Token));
 		var runs = await store.ListRunsAsync("test", Token);
 		Assert.Equal(3, runs.Count);
 		Assert.Contains(runs, r => r.Id == first.Id && r.Pinned);
@@ -46,6 +48,29 @@ public sealed class RunHousekeepingTests
 		await runner.UnpinAsync(first.Id, Token);
 		Assert.Equal(1, await runner.CleanupAsync("test", Token));
 		Assert.DoesNotContain(await store.ListRunsAsync("test", Token), r => r.Id == first.Id);
+	}
+
+	[Fact]
+	public async Task Cleanup_leaves_a_run_that_is_active_in_this_process()
+	{
+		var sink = new GatedSink();
+		await using var provider = await BuildAsync(p => Titles(p.KeepLastRuns(1), sink, "a"));
+		var runner = provider.GetRequiredService<IKumoRunner>();
+		var store = provider.GetRequiredService<IKumoStore>();
+		sink.Gate.SetResult();
+		var old = await runner.RunAsync("test", Token);
+		await runner.RunAsync("test", Token);
+
+		sink.Gate = new TaskCompletionSource();
+		var reprocessing = runner.ReprocessAsync(old.Id, from: nameof(GatedSink), Token);
+		await sink.Entered.Task.WaitAsync(TimeSpan.FromSeconds(10), Token);
+
+		Assert.Equal(0, await runner.CleanupAsync("test", Token));
+		sink.Gate.SetResult();
+		var finished = await reprocessing;
+
+		Assert.Equal((old.Id, RunStatus.Completed), (finished.Id, finished.Status));
+		Assert.Contains(await store.ListRunsAsync("test", Token), r => r.Id == old.Id);
 	}
 
 	[Fact]
@@ -106,7 +131,7 @@ public sealed class RunHousekeepingTests
 		Assert.Empty(sink.Items);
 	}
 
-	private static PipelineStage<Title> Titles(PipelineBuilder pipeline, TitleSink sink, string title)
+	private static PipelineStage<Title> Titles(PipelineBuilder pipeline, ISink<Title> sink, string title)
 	{
 		var http = new FakeHttp().On($"https://shop.test/{title}", Ok($"<h1>{title}</h1>"));
 		var titles = pipeline.Site(Site, s => Configure(s, http).Start<TitlePage>($"https://shop.test/{title}"))
@@ -133,6 +158,19 @@ public sealed class RunHousekeepingTests
 
 		await provider.MigrateKumoAsync(Token);
 		return provider;
+	}
+
+	public sealed class GatedSink : ISink<Title>
+	{
+		public TaskCompletionSource Gate { get; set; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+		public TaskCompletionSource Entered { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+		public async ValueTask WriteAsync(Title item, CancellationToken cancellationToken)
+		{
+			Entered.TrySetResult();
+			await Gate.Task.WaitAsync(cancellationToken);
+		}
 	}
 
 	public sealed class TitleSink : ISink<Title>

@@ -23,7 +23,7 @@ public sealed class PipelineBuilder
 		return new SiteBuilder(this, site);
 	}
 
-	/// <summary>After each run older runs are deleted unless kept by this or <see cref="KeepFor"/>; pinned and latest runs stay.</summary>
+	/// <summary>For <c>CleanupAsync</c>: a run stays while this or <see cref="KeepFor"/> keeps it; pinned and latest runs always stay.</summary>
 	public PipelineBuilder KeepLastRuns(int runs)
 	{
 		ArgumentOutOfRangeException.ThrowIfLessThan(runs, 1);
