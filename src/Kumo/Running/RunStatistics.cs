@@ -1,0 +1,73 @@
+using Kumo.Abstractions.Failures;
+using Kumo.Abstractions.Storage;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
+
+namespace Kumo.Running;
+
+internal sealed partial class RunStatistics(KumoPipelines pipelines, IKumoStore store, TimeProvider time, ILogger<RunStatistics>? logger = null)
+{
+	private readonly ILogger _logger = logger ?? NullLogger<RunStatistics>.Instance;
+
+	public async Task<RunStats> GetAsync(Guid runId, CancellationToken cancellationToken)
+	{
+		var run = await store.GetRunAsync(runId, cancellationToken).ConfigureAwait(false)
+			?? throw new ArgumentException($"No run {runId}.", nameof(runId));
+		var plan = pipelines.Get(run.Pipeline);
+
+		var sites = new Dictionary<string, QueueCounts>(StringComparer.Ordinal);
+		foreach (var site in plan.Sites)
+			sites[site.Name] = await store.CountAsync(runId, site.Name, cancellationToken).ConfigureAwait(false);
+
+		var failures = await store.CountFailuresAsync(runId, cancellationToken).ConfigureAwait(false);
+		var steps = new List<StepStats>();
+		foreach (var step in plan.Steps)
+		{
+			long? output = step is Pipelines.ProcessStep ? await store.LastSeqAsync(runId, step.Name, cancellationToken).ConfigureAwait(false) : null;
+			var skipped = failures.Where(f => f.Stage == step.Name && f.Kind == FailureKind.Entry && f.Action == FailureAction.Skip).Sum(f => f.Count);
+			steps.Add(new StepStats(step.Name, step.Role, output, skipped));
+		}
+
+		var duration = (run.FinishedAt ?? time.GetUtcNow()) - run.StartedAt;
+		return new RunStats(run.Id, run.Pipeline, run.Status, duration, sites, steps, failures.Sum(f => f.Count));
+	}
+
+	/// <summary>One line at Information; never throws, so it cannot change how the run ended.</summary>
+	public async Task LogSummaryAsync(Guid runId)
+	{
+		if (!_logger.IsEnabled(LogLevel.Information))
+			return;
+
+		try
+		{
+			var stats = await GetAsync(runId, CancellationToken.None).ConfigureAwait(false);
+			var done = stats.Sites.Values.Sum(c => c.Done);
+			var failed = stats.Sites.Values.Sum(c => c.Failed);
+			var rejected = stats.Sites.Values.Sum(c => c.Rejected);
+			var items = string.Join(", ", stats.Steps.Where(s => s.Output is not null).Select(s => $"{s.Name} {s.Output}"));
+			LogSummary(_logger, stats.RunId, stats.Pipeline, stats.Status, stats.Duration, done, failed, rejected, items, stats.Failures);
+		}
+		catch (Exception e)
+		{
+			LogSummaryFailed(_logger, e, runId);
+		}
+	}
+
+	[LoggerMessage(
+		Level = LogLevel.Information,
+		Message = "Run {RunId} of {Pipeline}: {Status} in {Duration}; requests {Done} done, {Failed} failed, {Rejected} rejected; items: {Items}; failures {Failures}.")]
+	private static partial void LogSummary(
+		ILogger logger,
+		Guid runId,
+		string pipeline,
+		RunStatus status,
+		TimeSpan duration,
+		int done,
+		int failed,
+		int rejected,
+		string items,
+		int failures);
+
+	[LoggerMessage(Level = LogLevel.Warning, Message = "The summary of run {RunId} failed; the run itself is not affected.")]
+	private static partial void LogSummaryFailed(ILogger logger, Exception exception, Guid runId);
+}

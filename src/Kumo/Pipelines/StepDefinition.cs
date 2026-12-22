@@ -14,6 +14,9 @@ internal abstract record StepDefinition(string Name, StepSource Source, int Pare
 
 	public abstract StageRole Role { get; }
 
+	/// <summary>Navigators and StartFrom fill queues; they need the network, so reprocessing leaves them out.</summary>
+	public virtual bool MakesRequests => false;
+
 	public int Parallelism { get; init; } = 1;
 }
 
@@ -26,6 +29,8 @@ internal sealed record NavigateStep(string Name, StepSource Source, int ParentDe
 	public override Type? ScanRoot => Navigator;
 
 	public override StageRole Role => StageRole.Navigator;
+
+	public override bool MakesRequests => true;
 }
 
 internal sealed record ProcessStep(
@@ -53,6 +58,8 @@ internal sealed record FeedStep(string Name, StepSource Source, bool Streaming, 
 	public override Type? ScanRoot => Declarer;
 
 	public override StageRole Role => StageRole.StartFrom;
+
+	public override bool MakesRequests => true;
 }
 
 /// <param name="OwnsSink">The runner created the sink and disposes it; a sink given as an instance belongs to the caller.</param>

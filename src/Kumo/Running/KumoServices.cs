@@ -27,6 +27,10 @@ public static class KumoServices
 		services.TryAddSingleton(_ => KumoTypes.Create(pipelines, builder.Types));
 		services.TryAddSingleton(new KumoOptions());
 		services.TryAddSingleton(new DomainRateLimiterOptions());
+		services.TryAddSingleton<RunServices>();
+		services.TryAddSingleton<RunClaims>();
+		services.TryAddSingleton<RunStatistics>();
+		services.TryAddSingleton<RunRetention>();
 		services.TryAddSingleton<IKumoRunner, KumoRunner>();
 		services.TryAddSingleton(new DefaultKumoExceptionHandlerOptions());
 		services.TryAddSingleton<DefaultKumoExceptionHandler>();

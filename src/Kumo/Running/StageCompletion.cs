@@ -1,0 +1,74 @@
+using Kumo.Abstractions.Storage;
+using Kumo.Pipelines;
+
+namespace Kumo.Running;
+
+/// <summary>Marks sites and steps of one run complete, from sources to consumers; a complete stage never reopens.</summary>
+internal sealed class StageCompletion(
+	IKumoStore store,
+	PipelinePlan plan,
+	Guid runId,
+	IReadOnlyList<JournalConsumer> consumers,
+	StageTracker stages)
+{
+	public bool AllComplete => stages.AllComplete;
+
+	/// <summary>Until a pass changes nothing, so a chain of steps completes in one poll.</summary>
+	public async Task AdvanceAsync(CancellationToken cancellationToken)
+	{
+		bool changed;
+		do
+		{
+			changed = false;
+
+			foreach (var site in plan.Sites.Where(s => !stages.IsComplete(StageKey.OfSite(s.Name))))
+			{
+				if (consumers.Any(c => c.Definition is FeedStep feed && feed.Site == site.Name && !stages.IsComplete(StageKey.OfStep(c.Name))))
+					continue;
+
+				var navigators = consumers.Where(c => c.Definition is NavigateStep && c.Definition.Source.Site == site.Name).ToList();
+				if (!await IsSiteQuietAsync(site.Name, navigators, cancellationToken).ConfigureAwait(false))
+					continue;
+
+				stages.Complete(StageKey.OfSite(site.Name));
+				foreach (var navigator in navigators)
+					stages.Complete(StageKey.OfStep(navigator.Name));
+
+				changed = true;
+			}
+
+			foreach (var step in consumers.GroupBy(c => c.Name).Where(g => !stages.IsComplete(StageKey.OfStep(g.Key))))
+			{
+				// A complete source no longer grows, so one look at the offsets is enough.
+				if (!stages.IsComplete(step.First().Definition.Source.Producer)
+					|| !(await ProgressAsync([.. step], cancellationToken).ConfigureAwait(false)).All(p => p.CaughtUp))
+					continue;
+
+				stages.Complete(StageKey.OfStep(step.Key));
+				changed = true;
+			}
+		}
+		while (changed);
+	}
+
+	// Checked twice, so requests a navigator queued between the checks are not missed.
+	private async Task<bool> IsSiteQuietAsync(string site, IReadOnlyList<JournalConsumer> navigators, CancellationToken cancellationToken)
+	{
+		var before = await ProgressAsync(navigators, cancellationToken).ConfigureAwait(false);
+		if (!before.All(p => p.CaughtUp)
+			|| !(await store.CountAsync(runId, site, cancellationToken).ConfigureAwait(false)).IsIdle)
+			return false;
+
+		var after = await ProgressAsync(navigators, cancellationToken).ConfigureAwait(false);
+		return before.SequenceEqual(after);
+	}
+
+	private async Task<List<ConsumerProgress>> ProgressAsync(IReadOnlyList<JournalConsumer> workers, CancellationToken cancellationToken)
+	{
+		var progress = new List<ConsumerProgress>(workers.Count);
+		foreach (var worker in workers)
+			progress.Add(await worker.ProgressAsync(runId, cancellationToken).ConfigureAwait(false));
+
+		return progress;
+	}
+}
