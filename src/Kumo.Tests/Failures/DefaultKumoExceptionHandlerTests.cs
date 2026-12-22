@@ -1,0 +1,59 @@
+using Kumo.Abstractions.Failures;
+using Kumo.Failures;
+
+namespace Kumo.Tests.Failures;
+
+public sealed class DefaultKumoExceptionHandlerTests
+{
+	private static readonly DefaultKumoExceptionHandler Handler = new(new DefaultKumoExceptionHandlerOptions
+	{
+		SinkRetries = 3,
+		SinkFirstDelay = TimeSpan.FromSeconds(1),
+		RequestRetryDelay = TimeSpan.FromSeconds(30),
+		RequestAttempts = 3,
+		ReadRetries = 10,
+		ReadFirstDelay = TimeSpan.FromSeconds(1),
+		ReadMaxDelay = TimeSpan.FromSeconds(5),
+	});
+
+	[Theory]
+	[InlineData(StageRole.Processor, 1)]
+	[InlineData(StageRole.Navigator, 1)]
+	[InlineData(StageRole.StartFrom, 7)]
+	public async Task Bad_entries_of_steps_that_read_pages_are_skipped(StageRole role, int attempt)
+		=> Assert.Equal(FailureDecision.Skip, await DecideAsync(FailureKind.Entry, role, attempt));
+
+	[Theory]
+	[InlineData(1, 1)]
+	[InlineData(2, 2)]
+	[InlineData(3, 4)]
+	public async Task Sink_is_retried_with_doubling_delays(int attempt, int seconds)
+		=> Assert.Equal(FailureDecision.Retry(TimeSpan.FromSeconds(seconds)), await DecideAsync(FailureKind.Entry, StageRole.Sink, attempt));
+
+	[Fact]
+	public async Task Sink_that_keeps_failing_stops_the_run()
+		=> Assert.Equal(FailureDecision.Stop, await DecideAsync(FailureKind.Entry, StageRole.Sink, 4));
+
+	[Fact]
+	public async Task Request_is_retried_until_its_attempts_are_used_up()
+	{
+		Assert.Equal(FailureDecision.Retry(TimeSpan.FromSeconds(30)), await DecideAsync(FailureKind.Request, StageRole.Site, 2));
+		Assert.Equal(FailureDecision.Skip, await DecideAsync(FailureKind.Request, StageRole.Site, 3));
+	}
+
+	[Theory]
+	[InlineData(1, 1)]
+	[InlineData(3, 4)]
+	[InlineData(10, 5)]
+	public async Task Read_is_retried_with_capped_doubling_delays(int attempt, int seconds)
+		=> Assert.Equal(FailureDecision.Retry(TimeSpan.FromSeconds(seconds)), await DecideAsync(FailureKind.Read, StageRole.Runner, attempt));
+
+	[Fact]
+	public async Task Read_that_keeps_failing_stops_the_run()
+		=> Assert.Equal(FailureDecision.Stop, await DecideAsync(FailureKind.Read, StageRole.Site, 11));
+
+	private static async Task<FailureDecision> DecideAsync(FailureKind kind, StageRole role, int attempt)
+		=> await Handler.HandleAsync(
+			new KumoFailure(kind, role, Guid.NewGuid(), "test", "stage", new InvalidOperationException("boom"), attempt),
+			TestContext.Current.CancellationToken);
+}

@@ -15,6 +15,8 @@ public sealed class KumoDbContext(DbContextOptions<KumoDbContext> options) : DbC
 
 	internal DbSet<RawBodyEntity> RawBodies => Set<RawBodyEntity>();
 
+	internal DbSet<FailureEntity> Failures => Set<FailureEntity>();
+
 	protected override void OnModelCreating(ModelBuilder modelBuilder)
 	{
 		modelBuilder.Entity<RunEntity>(run =>
@@ -43,6 +45,13 @@ public sealed class KumoDbContext(DbContextOptions<KumoDbContext> options) : DbC
 		{
 			offset.HasKey(o => new { o.RunId, o.Consumer, o.Partition });
 			offset.HasOne<RunEntity>().WithMany().HasForeignKey(o => o.RunId).OnDelete(DeleteBehavior.Cascade);
+		});
+
+		modelBuilder.Entity<FailureEntity>(failure =>
+		{
+			failure.HasKey(f => f.Id);
+			failure.HasOne<RunEntity>().WithMany().HasForeignKey(f => f.RunId).OnDelete(DeleteBehavior.Cascade);
+			failure.HasIndex(f => new { f.RunId, f.Id });
 		});
 
 		modelBuilder.Entity<RawBodyEntity>(body =>

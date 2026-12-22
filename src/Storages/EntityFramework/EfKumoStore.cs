@@ -183,6 +183,20 @@ public sealed class EfKumoStore(
 			.ConfigureAwait(false) ?? 0,
 			cancellationToken);
 
+	public Task<IReadOnlyList<FailureRecord>> ListFailuresAsync(Guid runId, int limit, CancellationToken cancellationToken)
+		=> UseAsync<IReadOnlyList<FailureRecord>>(async context =>
+			[
+				.. (await context.Failures
+					.AsNoTracking()
+					.Where(f => f.RunId == runId)
+					.OrderBy(f => f.Id)
+					.Take(limit)
+					.ToListAsync(cancellationToken)
+					.ConfigureAwait(false))
+					.Select(f => f.ToRecord()),
+			],
+			cancellationToken);
+
 	public async Task<IKumoTransaction> BeginAsync(Guid runId, CancellationToken cancellationToken)
 	{
 		var access = await dialect.AcquireAsync(cancellationToken).ConfigureAwait(false);

@@ -77,12 +77,13 @@ public sealed class SiteFetcherPoolTests
 		using var stop = CancellationTokenSource.CreateLinkedTokenSource(Token);
 		var run = bench.Fetcher.RunUntilIdleAsync(bench.RunId, stop.Token);
 
-		// The broken one stays leased until its lease expires, so the run would not end by itself.
-		await WaitForAsync(async () => (await bench.CountsAsync()).Done == 3);
+		// The broken one goes back to the queue for a later attempt, so the run would not end by itself.
+		await WaitForAsync(async () => (await bench.CountsAsync()) is { Done: 3, Leased: 0 });
 		await stop.CancelAsync();
 		await Assert.ThrowsAnyAsync<OperationCanceledException>(() => run);
 
-		Assert.Equal(1, (await bench.CountsAsync()).Leased);
+		var broken = Assert.Single(await bench.Store.ListRequestsAsync(bench.RunId, bench.Options.Name, RequestStatus.Pending, 10, Token));
+		Assert.Contains(nameof(InvalidOperationException), broken.LastError, StringComparison.Ordinal);
 	}
 
 	[Fact]

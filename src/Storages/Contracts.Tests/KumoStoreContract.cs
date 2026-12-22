@@ -1,4 +1,5 @@
 using System.Text;
+using Kumo.Abstractions.Failures;
 using Kumo.Abstractions.Http;
 using Kumo.Abstractions.Pages;
 using Kumo.Abstractions.Serialization;
@@ -405,6 +406,37 @@ public abstract class KumoStoreContract : IAsyncLifetime
 		}));
 
 		Assert.Equal(0, await Store.LastSeqAsync(run.Id, "pages", Token));
+	}
+
+	[Fact]
+	public async Task Failures_are_recorded_in_a_transaction_and_listed_oldest_first()
+	{
+		var run = await Store.CreateRunAsync("shop", Token);
+		var other = await Store.CreateRunAsync("shop", Token);
+
+		await Do(run.Id, tx => tx.RecordFailureAsync(new NewFailure(FailureKind.Entry, "parser", "boom", Seq: 7), Token));
+		await Do(run.Id, tx => tx.RecordFailureAsync(new NewFailure(FailureKind.Request, "shop", "down", RequestId: 3), Token));
+		await Do(other.Id, tx => tx.RecordFailureAsync(new NewFailure(FailureKind.Read, "runner", "other"), Token));
+		await using (var tx = await Store.BeginAsync(run.Id, Token))
+			await tx.RecordFailureAsync(new NewFailure(FailureKind.Entry, "parser", "rolled back"), Token);
+
+		var failures = await Store.ListFailuresAsync(run.Id, 10, Token);
+		Assert.Equal(["boom", "down"], failures.Select(f => f.Error));
+		Assert.Equal((FailureKind.Entry, "parser", 7L, (long?)null), (failures[0].Kind, failures[0].Stage, failures[0].Seq!.Value, failures[0].RequestId));
+		Assert.Equal((FailureKind.Request, (long?)null, 3L), (failures[1].Kind, failures[1].Seq, failures[1].RequestId!.Value));
+		Assert.Equal(Time.GetUtcNow(), failures[0].At);
+		Assert.Single(await Store.ListFailuresAsync(run.Id, 1, Token));
+	}
+
+	[Fact]
+	public async Task Deleted_run_takes_its_failures()
+	{
+		var run = await Store.CreateRunAsync("shop", Token);
+		await Do(run.Id, tx => tx.RecordFailureAsync(new NewFailure(FailureKind.Entry, "parser", "boom"), Token));
+
+		await Store.DeleteRunAsync(run.Id, Token);
+
+		Assert.Empty(await Store.ListFailuresAsync(run.Id, 10, Token));
 	}
 
 	private static Request Get(string url) => Request.Get<TestPage>(url);

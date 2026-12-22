@@ -1,6 +1,8 @@
 using System.Collections.Concurrent;
+using Kumo.Abstractions.Failures;
 using Kumo.Abstractions.Http;
 using Kumo.Abstractions.Storage;
+using Kumo.Failures;
 using Kumo.Fetching.Verdicts;
 using Kumo.Running;
 using Kumo.Workers;
@@ -18,6 +20,9 @@ internal sealed partial class SiteFetcher : IAsyncDisposable
 	private readonly WorkerPool<QueuedRequest> _pool;
 	private readonly IReadOnlyList<object> _owned;
 	private readonly ConcurrentDictionary<long, DateTimeOffset> _leased = new();
+	private readonly FailurePolicy _failures;
+	private readonly TimeProvider _time;
+	private int _failedLeases;
 
 	public SiteFetcher(
 		SiteOptions site,
@@ -29,7 +34,8 @@ internal sealed partial class SiteFetcher : IAsyncDisposable
 		IKumoStore store,
 		TimeProvider time,
 		ILogger<SiteFetcher>? logger = null,
-		IReadOnlyList<object>? owned = null)
+		IReadOnlyList<object>? owned = null,
+		FailurePolicy? failures = null)
 	{
 		ArgumentNullException.ThrowIfNull(site);
 
@@ -37,6 +43,8 @@ internal sealed partial class SiteFetcher : IAsyncDisposable
 		_store = store;
 		_logger = logger ?? NullLogger<SiteFetcher>.Instance;
 		_owned = owned ?? [];
+		_time = time;
+		_failures = failures ?? new FailurePolicy(new DefaultKumoExceptionHandler(), store, "", _logger);
 		_attempt = new FetchAttempt(site, fetcher, classifiers, limiter, retries, verdicts, store, time);
 		_pool = new WorkerPool<QueuedRequest>(site.MaxConcurrency, site.PollInterval, time);
 	}
@@ -82,7 +90,28 @@ internal sealed partial class SiteFetcher : IAsyncDisposable
 
 	private async Task<IReadOnlyList<QueuedRequest>> LeaseAsync(Guid runId, int count, CancellationToken cancellationToken)
 	{
-		var leased = await _store.LeaseAsync(runId, _site.Name, count, _site.LeaseFor, cancellationToken).ConfigureAwait(false);
+		IReadOnlyList<QueuedRequest> leased;
+		try
+		{
+			leased = await _store.LeaseAsync(runId, _site.Name, count, _site.LeaseFor, cancellationToken).ConfigureAwait(false);
+			_failedLeases = 0;
+		}
+		catch (Exception e) when (e is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
+		{
+			var decision = await _failures.DecideAsync(FailureKind.Read, StageRole.Site, _site.Name, runId, e, ++_failedLeases)
+				.ConfigureAwait(false);
+
+			// On stop the runner cancels this loop.
+			var delay = decision.Action switch
+			{
+				FailureAction.Stop => Timeout.InfiniteTimeSpan,
+				FailureAction.Retry => decision.Delay,
+				_ => _site.PollInterval,
+			};
+			await Task.Delay(delay, _time, cancellationToken).ConfigureAwait(false);
+			return [];
+		}
+
 		foreach (var request in leased)
 			_leased[request.Id] = request.LeasedUntil!.Value;
 
@@ -95,14 +124,56 @@ internal sealed partial class SiteFetcher : IAsyncDisposable
 		{
 			await _attempt.RunAsync(runId, request, cancellationToken).ConfigureAwait(false);
 		}
-		catch (Exception) when (!cancellationToken.IsCancellationRequested)
+		catch (Exception e) when (!cancellationToken.IsCancellationRequested)
 		{
-			// A failed attempt keeps its lease to expire, so a broken request does not spin.
-			_leased.TryRemove(request.Id, out _);
-			throw;
+			await HandleFailedAttemptAsync(runId, request, e).ConfigureAwait(false);
+			return;
 		}
 
 		_leased.TryRemove(request.Id, out _);
+	}
+
+	// On stop the lease stays ours and is released when the runner stops the fetcher.
+	private async Task HandleFailedAttemptAsync(Guid runId, QueuedRequest request, Exception exception)
+	{
+		var decision = await _failures.DecideAsync(
+				FailureKind.Request,
+				StageRole.Site,
+				_site.Name,
+				runId,
+				exception,
+				Math.Max(request.Attempts, 1),
+				request: request)
+			.ConfigureAwait(false);
+		if (decision.Action == FailureAction.Stop)
+			return;
+
+		_leased.TryRemove(request.Id, out _);
+		var reason = FailurePolicy.Describe(exception);
+		try
+		{
+			await _store.RunAsync(
+					runId,
+					async tx =>
+					{
+						if (decision.Action == FailureAction.Retry)
+						{
+							await tx.RetryAsync(request.Id, _time.GetUtcNow() + decision.Delay, reason, CancellationToken.None).ConfigureAwait(false);
+							return;
+						}
+
+						await tx.FailAsync(request.Id, reason, CancellationToken.None).ConfigureAwait(false);
+						await tx.RecordFailureAsync(new NewFailure(FailureKind.Request, _site.Name, reason, RequestId: request.Id), CancellationToken.None)
+							.ConfigureAwait(false);
+					},
+					CancellationToken.None)
+				.ConfigureAwait(false);
+		}
+		catch (Exception e)
+		{
+			// The lease then expires and the request comes back.
+			LogFailure(request, e);
+		}
 	}
 
 	private void LogFailure(QueuedRequest request, Exception exception)

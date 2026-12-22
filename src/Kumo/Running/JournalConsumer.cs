@@ -1,15 +1,15 @@
+using Kumo.Abstractions.Failures;
 using Kumo.Abstractions.Storage;
+using Kumo.Failures;
 using Kumo.Pipelines;
-using Microsoft.Extensions.Logging;
 
 namespace Kumo.Running;
 
 /// <summary>Reads its source journal from its offset; each entry's output and offset are committed together.</summary>
-internal abstract partial class JournalConsumer : IAsyncDisposable
+internal abstract class JournalConsumer : IAsyncDisposable
 {
 	private const int BatchSize = 50;
 
-	private readonly ILogger _logger;
 	private object? _owned;
 
 	protected JournalConsumer(StepDefinition step, ConsumerContext context)
@@ -17,7 +17,6 @@ internal abstract partial class JournalConsumer : IAsyncDisposable
 		Step = step;
 		Context = context;
 		Source = step.Source.Stage(context.Types);
-		_logger = context.Logging.CreateLogger(GetType());
 	}
 
 	public string Name => Step.Name;
@@ -36,20 +35,39 @@ internal abstract partial class JournalConsumer : IAsyncDisposable
 		if (!Step.Streaming)
 			await sourceComplete.WaitAsync(cancellationToken).ConfigureAwait(false);
 
+		var failedReads = 0;
 		while (true)
 		{
-			var offset = await Context.Store.GetOffsetAsync(runId, Name, 0, cancellationToken).ConfigureAwait(false);
-			var entries = await Context.Store.ReadAsync(runId, Source, offset, BatchSize, Partition.All, cancellationToken)
-				.ConfigureAwait(false);
-
-			if (entries.Count == 0)
+			try
 			{
-				await Task.Delay(Context.PollInterval, Context.Time, cancellationToken).ConfigureAwait(false);
-				continue;
-			}
+				var offset = await Context.Store.GetOffsetAsync(runId, Name, 0, cancellationToken).ConfigureAwait(false);
+				var entries = await Context.Store.ReadAsync(runId, Source, offset, BatchSize, Partition.All, cancellationToken)
+					.ConfigureAwait(false);
+				failedReads = 0;
 
-			foreach (var entry in entries)
-				await ConsumeSafelyAsync(runId, entry, cancellationToken).ConfigureAwait(false);
+				if (entries.Count == 0)
+				{
+					await Task.Delay(Context.PollInterval, Context.Time, cancellationToken).ConfigureAwait(false);
+					continue;
+				}
+
+				foreach (var entry in entries)
+				{
+					if (!await ConsumeSafelyAsync(runId, entry, cancellationToken).ConfigureAwait(false))
+						return;
+				}
+			}
+			catch (Exception e) when (e is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
+			{
+				var decision = await Context.Failures.DecideAsync(FailureKind.Read, Step.Role, Name, runId, e, ++failedReads)
+					.ConfigureAwait(false);
+				if (decision.Action == FailureAction.Stop)
+					return;
+
+				// A read cannot be skipped, so a skip is a retry at the poll interval.
+				var delay = decision.Action == FailureAction.Retry ? decision.Delay : Context.PollInterval;
+				await Task.Delay(delay, Context.Time, cancellationToken).ConfigureAwait(false);
+			}
 		}
 	}
 
@@ -92,26 +110,44 @@ internal abstract partial class JournalConsumer : IAsyncDisposable
 
 	protected EntryRef From(JournalEntry entry) => new(Source, entry.Seq);
 
-	// A bad entry is logged and skipped, so one bug does not keep the run from finishing.
-	private async Task ConsumeSafelyAsync(Guid runId, JournalEntry entry, CancellationToken cancellationToken)
+	/// <summary>False when the run stops.</summary>
+	private async Task<bool> ConsumeSafelyAsync(Guid runId, JournalEntry entry, CancellationToken cancellationToken)
 	{
-		try
+		for (var attempt = 1; ; attempt++)
 		{
-			await ConsumeAsync(runId, entry, cancellationToken).ConfigureAwait(false);
-		}
-		catch (Exception e) when (e is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
-		{
-			LogEntryFailed(_logger, e, Name, Source, entry.Seq);
-
-			var transaction = await Context.Store.BeginAsync(runId, cancellationToken).ConfigureAwait(false);
-			await using (transaction.ConfigureAwait(false))
+			try
 			{
-				await CommitOffsetAsync(transaction, entry, cancellationToken).ConfigureAwait(false);
-				await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
+				await ConsumeAsync(runId, entry, cancellationToken).ConfigureAwait(false);
+				return true;
+			}
+			catch (Exception e) when (e is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
+			{
+				var decision = await Context.Failures.DecideAsync(FailureKind.Entry, Step.Role, Name, runId, e, attempt, entry)
+					.ConfigureAwait(false);
+				switch (decision.Action)
+				{
+					case FailureAction.Retry:
+						await Task.Delay(decision.Delay, Context.Time, cancellationToken).ConfigureAwait(false);
+						break;
+					case FailureAction.Skip:
+						await SkipAsync(runId, entry, e, cancellationToken).ConfigureAwait(false);
+						return true;
+					default:
+						return false;
+				}
 			}
 		}
 	}
 
-	[LoggerMessage(Level = LogLevel.Error, Message = "Step {Step} failed on entry {Seq} of {Source}; the entry is skipped.")]
-	private static partial void LogEntryFailed(ILogger logger, Exception exception, string step, string source, long seq);
+	private async Task SkipAsync(Guid runId, JournalEntry entry, Exception exception, CancellationToken cancellationToken)
+	{
+		var transaction = await Context.Store.BeginAsync(runId, cancellationToken).ConfigureAwait(false);
+		await using (transaction.ConfigureAwait(false))
+		{
+			var failure = new NewFailure(FailureKind.Entry, Name, FailurePolicy.Describe(exception), entry.Seq);
+			await transaction.RecordFailureAsync(failure, cancellationToken).ConfigureAwait(false);
+			await CommitOffsetAsync(transaction, entry, cancellationToken).ConfigureAwait(false);
+			await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
+		}
+	}
 }

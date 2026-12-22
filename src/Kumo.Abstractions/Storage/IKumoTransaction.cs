@@ -22,6 +22,8 @@ public interface IKumoTransaction : IAsyncDisposable
 
 	Task FailAsync(long requestId, string reason, CancellationToken cancellationToken);
 
+	Task RecordFailureAsync(NewFailure failure, CancellationToken cancellationToken);
+
 	Task CommitOffsetAsync(string consumer, int partition, long seq, CancellationToken cancellationToken);
 
 	Task CommitAsync(CancellationToken cancellationToken);

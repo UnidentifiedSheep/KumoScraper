@@ -11,7 +11,7 @@ using Microsoft.EntityFrameworkCore.Storage.ValueConversion;
 namespace Kumo.Storage.Sqlite.Migrations
 {
     [DbContext(typeof(KumoDbContext))]
-    [Migration("20261222180458_Initial")]
+    [Migration("20261222210231_Initial")]
     partial class Initial
     {
         /// <inheritdoc />
@@ -19,6 +19,42 @@ namespace Kumo.Storage.Sqlite.Migrations
         {
 #pragma warning disable 612, 618
             modelBuilder.HasAnnotation("ProductVersion", "10.0.16");
+
+            modelBuilder.Entity("Kumo.Storage.EntityFramework.Entities.FailureEntity", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER");
+
+                    b.Property<long>("At")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Error")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("Kind")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<long?>("RequestId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<Guid>("RunId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<long?>("Seq")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Stage")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("RunId", "Id");
+
+                    b.ToTable("Failures");
+                });
 
             modelBuilder.Entity("Kumo.Storage.EntityFramework.Entities.RawBodyEntity", b =>
                 {
@@ -174,6 +210,15 @@ namespace Kumo.Storage.Sqlite.Migrations
                     b.HasKey("RunId", "Consumer", "Partition");
 
                     b.ToTable("StageOffsets");
+                });
+
+            modelBuilder.Entity("Kumo.Storage.EntityFramework.Entities.FailureEntity", b =>
+                {
+                    b.HasOne("Kumo.Storage.EntityFramework.Entities.RunEntity", null)
+                        .WithMany()
+                        .HasForeignKey("RunId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
                 });
 
             modelBuilder.Entity("Kumo.Storage.EntityFramework.Entities.RawBodyEntity", b =>

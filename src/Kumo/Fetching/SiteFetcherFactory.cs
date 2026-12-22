@@ -1,3 +1,4 @@
+using Kumo.Failures;
 using Kumo.Abstractions.Http;
 using Kumo.Abstractions.Storage;
 using Kumo.Fetching.Verdicts;
@@ -11,7 +12,7 @@ internal static class SiteFetcherFactory
 {
 	public static string HttpClientName(string pipeline, SiteOptions site) => $"kumo:{pipeline}:{site.Name}";
 
-	public static SiteFetcher Create(IServiceProvider services, string pipeline, SiteOptions site)
+	public static SiteFetcher Create(IServiceProvider services, string pipeline, SiteOptions site, FailurePolicy failures)
 	{
 		var time = services.GetRequiredService<TimeProvider>();
 		var fetcher = site.Fetcher == typeof(HttpFetcher)
@@ -30,6 +31,7 @@ internal static class SiteFetcherFactory
 			services.GetRequiredService<IKumoStore>(),
 			time,
 			(services.GetService<ILoggerFactory>() ?? NullLoggerFactory.Instance).CreateLogger<SiteFetcher>(),
-			[fetcher, .. classifiers, retries]);
+			[fetcher, .. classifiers, retries],
+			failures);
 	}
 }

@@ -49,5 +49,8 @@ public interface IKumoStore
 	/// <summary>0 when nothing was committed yet.</summary>
 	Task<long> GetOffsetAsync(Guid runId, string consumer, int partition, CancellationToken cancellationToken);
 
+	/// <summary>Oldest first.</summary>
+	Task<IReadOnlyList<FailureRecord>> ListFailuresAsync(Guid runId, int limit, CancellationToken cancellationToken);
+
 	Task<IKumoTransaction> BeginAsync(Guid runId, CancellationToken cancellationToken);
 }

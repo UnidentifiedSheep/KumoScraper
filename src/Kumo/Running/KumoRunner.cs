@@ -1,6 +1,8 @@
 using System.Collections.Concurrent;
+using Kumo.Abstractions.Failures;
 using Kumo.Abstractions.Serialization;
 using Kumo.Abstractions.Storage;
+using Kumo.Failures;
 using Kumo.Fetching;
 using Kumo.Pipelines;
 using Kumo.Serialization;
@@ -72,6 +74,12 @@ internal sealed class KumoRunner(
 		var loops = new List<Task>();
 		var consumers = new List<JournalConsumer>();
 		var fetchers = new List<SiteFetcher>();
+		var logging = services.GetService<ILoggerFactory>() ?? NullLoggerFactory.Instance;
+		var failures = new FailurePolicy(
+			services.GetRequiredService<IKumoExceptionHandler>(),
+			store,
+			definition.Name,
+			logging.CreateLogger<FailurePolicy>());
 
 		// Everything after the run exists is inside the try: whatever fails, the run gets a final status.
 		try
@@ -82,26 +90,50 @@ internal sealed class KumoRunner(
 				await ReleaseAllLeasesAsync(run.Id, definition, cancellationToken).ConfigureAwait(false);
 
 			foreach (var step in definition.Steps)
-				consumers.Add(ConsumerFactory.Create(services, step, Context()));
+				consumers.Add(ConsumerFactory.Create(services, step, Context(failures)));
 
 			foreach (var site in definition.Sites)
-				fetchers.Add(SiteFetcherFactory.Create(services, definition.Name, site));
+				fetchers.Add(SiteFetcherFactory.Create(services, definition.Name, site, failures));
 
 			var stages = new StageTracker(definition);
 			loops.AddRange(fetchers.Select(f => f.RunAsync(run.Id, stop.Token)));
 			loops.AddRange(consumers.Select(c => c.RunAsync(run.Id, stages.Completion(c.Definition.Source.Producer), stop.Token)));
 
+			var failedReads = 0;
 			while (true)
 			{
 				if (loops.FirstOrDefault(l => l.IsFaulted) is { } failed)
 					await failed.ConfigureAwait(false);
 
-				await AdvanceAsync(run.Id, definition, consumers, stages, cancellationToken).ConfigureAwait(false);
+				if (failures.Stopped.IsFaulted)
+					await failures.Stopped.ConfigureAwait(false);
+
+				try
+				{
+					await AdvanceAsync(run.Id, definition, consumers, stages, cancellationToken).ConfigureAwait(false);
+					failedReads = 0;
+				}
+				catch (Exception e) when (e is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
+				{
+					var decision = await failures.DecideAsync(FailureKind.Read, StageRole.Runner, definition.Name, run.Id, e, ++failedReads)
+						.ConfigureAwait(false);
+					if (decision.Action == FailureAction.Stop)
+						await failures.Stopped.ConfigureAwait(false);
+
+					var delay = decision.Action == FailureAction.Retry ? decision.Delay : options.PollInterval;
+					await Task.Delay(delay, time, cancellationToken).ConfigureAwait(false);
+					continue;
+				}
+
 				if (stages.AllComplete)
 					break;
 
 				await Task.Delay(options.PollInterval, time, cancellationToken).ConfigureAwait(false);
 			}
+
+			// A stop decided while the last stages completed still fails the run.
+			if (failures.Stopped.IsFaulted)
+				await failures.Stopped.ConfigureAwait(false);
 
 			await StopAsync(stop, loops, fetchers, run.Id).ConfigureAwait(false);
 			await store.SetRunStatusAsync(run.Id, RunStatus.Completed, cancellationToken).ConfigureAwait(false);
@@ -122,7 +154,7 @@ internal sealed class KumoRunner(
 		return (await store.GetRunAsync(run.Id, cancellationToken).ConfigureAwait(false))!;
 	}
 
-	private ConsumerContext Context()
+	private ConsumerContext Context(FailurePolicy failures)
 		=> new(
 			store,
 			types,
@@ -130,7 +162,8 @@ internal sealed class KumoRunner(
 			new PayloadSerializer(types),
 			time,
 			options.PollInterval,
-			services.GetService<ILoggerFactory>() ?? NullLoggerFactory.Instance);
+			services.GetService<ILoggerFactory>() ?? NullLoggerFactory.Instance,
+			failures);
 
 	private async Task EnqueueStartAsync(Guid runId, PipelineDefinition definition, CancellationToken cancellationToken)
 	{

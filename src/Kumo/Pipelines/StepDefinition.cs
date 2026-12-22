@@ -1,3 +1,5 @@
+using Kumo.Abstractions.Failures;
+
 namespace Kumo.Pipelines;
 
 /// <summary>A consumer of one journal; <see cref="Name"/> is also where its offset is kept.</summary>
@@ -9,6 +11,8 @@ internal abstract record StepDefinition(string Name, StepSource Source, int Pare
 
 	/// <summary>Its assembly is scanned for page types.</summary>
 	public virtual Type? ScanRoot => null;
+
+	public abstract StageRole Role { get; }
 }
 
 /// <summary>Always streaming: its site cannot complete without it.</summary>
@@ -18,6 +22,8 @@ internal sealed record NavigateStep(string Name, StepSource Source, int ParentDe
 	public override IEnumerable<Type> Types => [Source.Type];
 
 	public override Type? ScanRoot => Navigator;
+
+	public override StageRole Role => StageRole.Navigator;
 }
 
 internal sealed record ProcessStep(
@@ -32,6 +38,8 @@ internal sealed record ProcessStep(
 	public override IEnumerable<Type> Types => [Source.Type, Output];
 
 	public override Type? ScanRoot => Declarer;
+
+	public override StageRole Role => StageRole.Processor;
 }
 
 /// <summary>Items in, requests out to <paramref name="Site"/>'s queue.</summary>
@@ -41,6 +49,8 @@ internal sealed record FeedStep(string Name, StepSource Source, bool Streaming, 
 	public override IEnumerable<Type> Types => [Source.Type];
 
 	public override Type? ScanRoot => Declarer;
+
+	public override StageRole Role => StageRole.StartFrom;
 }
 
 /// <param name="OwnsSink">The runner created the sink and disposes it; a sink given as an instance belongs to the caller.</param>
@@ -48,4 +58,6 @@ internal sealed record SinkStep(string Name, StepSource Source, bool Streaming, 
 	: StepDefinition(Name, Source, 0, Streaming)
 {
 	public override IEnumerable<Type> Types => [Source.Type];
+
+	public override StageRole Role => StageRole.Sink;
 }

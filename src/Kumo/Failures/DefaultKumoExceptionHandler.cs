@@ -1,0 +1,38 @@
+using Kumo.Abstractions.Failures;
+
+namespace Kumo.Failures;
+
+/// <summary>Skips bad pages, retries sinks and storage and stops when they keep failing.</summary>
+public sealed class DefaultKumoExceptionHandler(DefaultKumoExceptionHandlerOptions? options = null) : IKumoExceptionHandler
+{
+	private readonly DefaultKumoExceptionHandlerOptions _options = options ?? new DefaultKumoExceptionHandlerOptions();
+
+	public ValueTask<FailureDecision> HandleAsync(KumoFailure failure, CancellationToken cancellationToken)
+	{
+		ArgumentNullException.ThrowIfNull(failure);
+
+		return ValueTask.FromResult(Decide(failure));
+	}
+
+	private FailureDecision Decide(KumoFailure failure)
+		=> failure.Kind switch
+		{
+			// Losing an item silently is worse than stopping a run that can be resumed.
+			FailureKind.Entry when failure.Role == StageRole.Sink => failure.Attempt <= _options.SinkRetries
+				? FailureDecision.Retry(Backoff(_options.SinkFirstDelay, failure.Attempt, TimeSpan.MaxValue))
+				: FailureDecision.Stop,
+			FailureKind.Entry => FailureDecision.Skip,
+			FailureKind.Request => failure.Attempt < _options.RequestAttempts
+				? FailureDecision.Retry(_options.RequestRetryDelay)
+				: FailureDecision.Skip,
+			_ => failure.Attempt <= _options.ReadRetries
+				? FailureDecision.Retry(Backoff(_options.ReadFirstDelay, failure.Attempt, _options.ReadMaxDelay))
+				: FailureDecision.Stop,
+		};
+
+	private static TimeSpan Backoff(TimeSpan first, int attempt, TimeSpan max)
+	{
+		var delay = first * Math.Pow(2, Math.Min(attempt - 1, 30));
+		return delay < max ? delay : max;
+	}
+}

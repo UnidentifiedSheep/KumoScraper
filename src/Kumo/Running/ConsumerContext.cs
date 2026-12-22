@@ -1,5 +1,6 @@
 using Kumo.Abstractions.Serialization;
 using Kumo.Abstractions.Storage;
+using Kumo.Failures;
 using Kumo.Fetching;
 using Kumo.Serialization;
 using Microsoft.Extensions.Logging;
@@ -13,4 +14,5 @@ internal sealed record ConsumerContext(
 	PayloadSerializer Payloads,
 	TimeProvider Time,
 	TimeSpan PollInterval,
-	ILoggerFactory Logging);
+	ILoggerFactory Logging,
+	FailurePolicy Failures);

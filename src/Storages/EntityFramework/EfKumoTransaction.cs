@@ -72,6 +72,12 @@ internal sealed class EfKumoTransaction(
 	public Task FailAsync(long requestId, string reason, CancellationToken cancellationToken)
 		=> FinishAsync(requestId, RequestStatus.Failed, reason, cancellationToken);
 
+	public async Task RecordFailureAsync(NewFailure failure, CancellationToken cancellationToken)
+	{
+		context.Failures.Add(new FailureEntity(runId, failure, time.GetUtcNow()));
+		await context.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
+	}
+
 	public Task CommitOffsetAsync(string consumer, int partition, long seq, CancellationToken cancellationToken)
 		=> Journal.CommitOffsetAsync(context, new StageOffsetEntity(runId, consumer, partition, seq), cancellationToken);
 
