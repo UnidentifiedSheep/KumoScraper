@@ -28,7 +28,7 @@ public sealed class PayloadSerializer(TypeRegistry types, JsonSerializerOptions?
 		}
 		catch (JsonException e)
 		{
-			throw new InvalidOperationException(
+			throw new JournalFormatException(
 				$"Entry {entry.Seq} cannot be read as '{entry.Type}': {e.Message} " +
 				"Journal records may only gain nullable fields.",
 				e);

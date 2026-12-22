@@ -1,4 +1,5 @@
 using Kumo.Abstractions.Failures;
+using Kumo.Abstractions.Serialization;
 using Kumo.Failures;
 
 namespace Kumo.Tests.Failures;
@@ -51,6 +52,16 @@ public sealed class DefaultKumoExceptionHandlerTests
 	[Fact]
 	public async Task Read_that_keeps_failing_stops_the_run()
 		=> Assert.Equal(FailureDecision.Stop, await DecideAsync(FailureKind.Read, StageRole.Site, 11));
+
+	[Theory]
+	[InlineData(FailureKind.Entry, StageRole.Processor)]
+	[InlineData(FailureKind.Read, StageRole.Site)]
+	public async Task Unreadable_record_stops_the_run_at_once(FailureKind kind, StageRole role)
+		=> Assert.Equal(
+			FailureDecision.Stop,
+			await Handler.HandleAsync(
+				new KumoFailure(kind, role, Guid.NewGuid(), "test", "stage", new JournalFormatException("old format"), 1),
+				TestContext.Current.CancellationToken));
 
 	private static async Task<FailureDecision> DecideAsync(FailureKind kind, StageRole role, int attempt)
 		=> await Handler.HandleAsync(

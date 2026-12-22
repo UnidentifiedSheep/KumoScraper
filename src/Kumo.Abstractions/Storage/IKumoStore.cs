@@ -52,6 +52,8 @@ public interface IKumoStore
 	/// <summary>Oldest first.</summary>
 	Task<IReadOnlyList<FailureRecord>> ListFailuresAsync(Guid runId, int limit, CancellationToken cancellationToken);
 
+	Task<IReadOnlyList<FailureCount>> CountFailuresAsync(Guid runId, CancellationToken cancellationToken);
+
 	/// <summary>By partition; empty when the consumer has none yet.</summary>
 	Task<IReadOnlyDictionary<int, long>> GetOffsetsAsync(Guid runId, string consumer, CancellationToken cancellationToken);
 

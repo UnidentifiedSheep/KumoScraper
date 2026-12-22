@@ -1,4 +1,5 @@
 using Kumo.Abstractions.Failures;
+using Kumo.Abstractions.Serialization;
 
 namespace Kumo.Failures;
 
@@ -17,6 +18,8 @@ public sealed class DefaultKumoExceptionHandler(DefaultKumoExceptionHandlerOptio
 	private FailureDecision Decide(KumoFailure failure)
 		=> failure.Kind switch
 		{
+			// Skipping would skip every record of the changed type; after the fix the run resumes in place.
+			_ when failure.Exception is JournalFormatException => FailureDecision.Stop,
 			// Losing an item silently is worse than stopping a run that can be resumed.
 			FailureKind.Entry when failure.Role == StageRole.Sink => failure.Attempt <= _options.SinkRetries
 				? FailureDecision.Retry(Backoff(_options.SinkFirstDelay, failure.Attempt, TimeSpan.MaxValue))

@@ -446,6 +446,24 @@ public abstract class KumoStoreContract : IAsyncLifetime
 	}
 
 	[Fact]
+	public async Task Failures_are_counted_by_stage_and_kind()
+	{
+		var run = await Store.CreateRunAsync("shop", Token);
+		await Do(run.Id, async tx =>
+		{
+			await tx.RecordFailureAsync(new NewFailure(FailureKind.Entry, "parser", "a"), Token);
+			await tx.RecordFailureAsync(new NewFailure(FailureKind.Entry, "parser", "b"), Token);
+			await tx.RecordFailureAsync(new NewFailure(FailureKind.Request, "shop", "c"), Token);
+		});
+
+		var counts = await Store.CountFailuresAsync(run.Id, Token);
+
+		Assert.Equal(
+			[new FailureCount("parser", FailureKind.Entry, 2), new FailureCount("shop", FailureKind.Request, 1)],
+			counts.OrderBy(c => c.Stage));
+	}
+
+	[Fact]
 	public async Task Deleted_run_takes_its_failures()
 	{
 		var run = await Store.CreateRunAsync("shop", Token);

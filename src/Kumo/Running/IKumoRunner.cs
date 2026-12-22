@@ -16,4 +16,14 @@ public interface IKumoRunner
 	Task<RunInfo> ResumeAsync(string pipeline, CancellationToken cancellationToken = default);
 
 	Task<RunInfo> ResumeAsync(string pipeline, ResumeOptions options, CancellationToken cancellationToken = default);
+
+	/// <summary>A pinned run is never deleted by the retention of its pipeline.</summary>
+	Task PinAsync(Guid runId, CancellationToken cancellationToken = default);
+
+	Task UnpinAsync(Guid runId, CancellationToken cancellationToken = default);
+
+	/// <summary>Applies the pipeline's retention now; returns how many runs were deleted.</summary>
+	Task<int> CleanupAsync(string pipeline, CancellationToken cancellationToken = default);
+
+	Task<RunStats> GetStatsAsync(Guid runId, CancellationToken cancellationToken = default);
 }

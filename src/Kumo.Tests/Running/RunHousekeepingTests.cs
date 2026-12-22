@@ -1,0 +1,191 @@
+using System.Collections.Concurrent;
+using System.Net;
+using System.Text;
+using Kumo.Abstractions.Failures;
+using Kumo.Abstractions.Processing;
+using Kumo.Abstractions.Serialization;
+using Kumo.Abstractions.Storage;
+using Kumo.Fetching;
+using Kumo.Pipelines;
+using Kumo.Running;
+using Kumo.Storage.EntityFramework;
+using Kumo.Storage.Sqlite;
+using Kumo.Tests.Fetching;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+using static Kumo.Tests.Fetching.FakeHttp;
+using Title = Kumo.Tests.Running.KumoRunnerTests.Title;
+using TitlePage = Kumo.Tests.Running.KumoRunnerTests.TitlePage;
+
+namespace Kumo.Tests.Running;
+
+public sealed class RunHousekeepingTests
+{
+	private const string Site = "shop";
+
+	private static readonly TimeSpan Poll = TimeSpan.FromMilliseconds(20);
+
+	private static CancellationToken Token => TestContext.Current.CancellationToken;
+
+	[Fact]
+	public async Task Older_runs_are_deleted_after_a_run_unless_pinned()
+	{
+		await using var provider = await BuildAsync(p => Titles(p.KeepLastRuns(2), new TitleSink(), "a"));
+		var runner = provider.GetRequiredService<IKumoRunner>();
+		var store = provider.GetRequiredService<IKumoStore>();
+
+		var first = await runner.RunAsync("test", Token);
+		await runner.PinAsync(first.Id, Token);
+		for (var i = 0; i < 3; i++)
+			await runner.RunAsync("test", Token);
+
+		var runs = await store.ListRunsAsync("test", Token);
+		Assert.Equal(3, runs.Count);
+		Assert.Contains(runs, r => r.Id == first.Id && r.Pinned);
+
+		await runner.UnpinAsync(first.Id, Token);
+		Assert.Equal(1, await runner.CleanupAsync("test", Token));
+		Assert.DoesNotContain(await store.ListRunsAsync("test", Token), r => r.Id == first.Id);
+	}
+
+	[Fact]
+	public async Task Stats_count_requests_items_and_failures_and_the_summary_is_logged()
+	{
+		var logs = new LogCollector();
+		var http = new FakeHttp()
+			.On("https://shop.test/a", Ok("<h1>a</h1>"))
+			.On("https://shop.test/bad", Ok("<h1>bad</h1>"))
+			.On("https://shop.test/gone", Status(HttpStatusCode.NotFound));
+		await using var provider = await BuildAsync(
+			p => p.Site(Site, s => Configure(s, http)
+					.Start<TitlePage>("https://shop.test/a")
+					.Start<TitlePage>("https://shop.test/bad")
+					.Start<TitlePage>("https://shop.test/gone"))
+				.Process<KumoRunnerTests.TitleProcessor, Title>()
+				.SaveTo(new TitleSink()),
+			services => services.AddLogging(b => b.AddProvider(logs)));
+		var runner = provider.GetRequiredService<IKumoRunner>();
+
+		var run = await runner.RunAsync("test", Token);
+		var stats = await runner.GetStatsAsync(run.Id, Token);
+
+		Assert.Equal(RunStatus.Completed, stats.Status);
+		Assert.Equal((2, 1), (stats.Sites[Site].Done, stats.Sites[Site].Rejected));
+		var processor = Assert.Single(stats.Steps, s => s.Role == StageRole.Processor);
+		Assert.Equal((1L, 1), (processor.Output!.Value, processor.Skipped));
+		Assert.Null(Assert.Single(stats.Steps, s => s.Role == StageRole.Sink).Output);
+		Assert.Equal(1, stats.Failures);
+		Assert.True(stats.Duration > TimeSpan.Zero);
+		Assert.Contains(logs.Messages, m => m.Contains($"Run {run.Id} of test: Completed", StringComparison.Ordinal)
+			&& m.Contains("requests 2 done, 0 failed, 1 rejected", StringComparison.Ordinal)
+			&& m.Contains("TitleProcessor 1", StringComparison.Ordinal));
+	}
+
+	[Fact]
+	public async Task Unreadable_record_stops_the_run_without_moving_past_it()
+	{
+		var sink = new TitleSink();
+		await using var provider = await BuildAsync(p => p.Site(Site, s => s.PollInterval = Poll)
+			.Select("titles", (TitlePage page) => new Title(page.Title))
+			.SaveTo(sink));
+		var store = provider.GetRequiredService<IKumoStore>();
+		var types = provider.GetRequiredService<TypeRegistry>();
+		var run = await store.CreateRunAsync("test", Token);
+		var transaction = await store.BeginAsync(run.Id, Token);
+		await using (transaction)
+		{
+			// Written before Value became a string.
+			await transaction.AppendAsync("titles", [new NewJournalEntry(types.NameOf(typeof(Title)), Encoding.UTF8.GetBytes("""{"value":5}"""))], Token);
+			await transaction.CommitAsync(Token);
+		}
+
+		await Assert.ThrowsAsync<JournalFormatException>(() => provider.GetRequiredService<IKumoRunner>().ResumeAsync(run.Id, Token));
+
+		Assert.Equal(RunStatus.Failed, (await store.GetRunAsync(run.Id, Token))!.Status);
+		Assert.Equal(0, (await store.GetOffsetsAsync(run.Id, nameof(TitleSink), Token))[0]);
+		Assert.Empty(sink.Items);
+	}
+
+	private static PipelineStage<Title> Titles(PipelineBuilder pipeline, TitleSink sink, string title)
+	{
+		var http = new FakeHttp().On($"https://shop.test/{title}", Ok($"<h1>{title}</h1>"));
+		var titles = pipeline.Site(Site, s => Configure(s, http).Start<TitlePage>($"https://shop.test/{title}"))
+			.Select("titles", (TitlePage page) => new Title(page.Title));
+		titles.SaveTo(sink);
+		return titles;
+	}
+
+	private static SiteOptions Configure(SiteOptions site, FakeHttp http)
+	{
+		site.PollInterval = Poll;
+		return site.SetHttpHandler(() => new Shared(http));
+	}
+
+	private static async Task<ServiceProvider> BuildAsync(Action<PipelineBuilder> pipeline, Action<IServiceCollection>? extra = null)
+	{
+		var services = new ServiceCollection()
+			.AddSingleton(new KumoOptions { PollInterval = Poll })
+			.AddSingleton(new DomainRateLimiterOptions { MinDelay = TimeSpan.Zero })
+			.AddKumoSqliteInMemory()
+			.AddKumo(k => k.AddPipeline("test", pipeline));
+		extra?.Invoke(services);
+		var provider = services.BuildServiceProvider();
+
+		await provider.MigrateKumoAsync(Token);
+		return provider;
+	}
+
+	public sealed class TitleSink : ISink<Title>
+	{
+		private readonly ConcurrentQueue<Title> _items = new();
+
+		public IReadOnlyList<Title> Items => [.. _items];
+
+		public ValueTask WriteAsync(Title item, CancellationToken cancellationToken)
+		{
+			_items.Enqueue(item);
+			return ValueTask.CompletedTask;
+		}
+	}
+
+	private sealed class LogCollector : ILoggerProvider
+	{
+		private readonly ConcurrentQueue<string> _messages = new();
+
+		public IReadOnlyList<string> Messages => [.. _messages];
+
+		public ILogger CreateLogger(string categoryName) => new Collector(_messages);
+
+		public void Dispose()
+		{
+		}
+
+		private sealed class Collector(ConcurrentQueue<string> messages) : ILogger
+		{
+			public IDisposable? BeginScope<TState>(TState state)
+				where TState : notnull
+				=> null;
+
+			public bool IsEnabled(LogLevel logLevel) => true;
+
+			public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
+				=> messages.Enqueue(formatter(state, exception));
+		}
+	}
+
+	private sealed class Shared(HttpMessageHandler inner) : HttpMessageHandler
+	{
+		private readonly HttpMessageInvoker _invoker = new(inner, disposeHandler: false);
+
+		protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+			=> _invoker.SendAsync(request, cancellationToken);
+
+		protected override void Dispose(bool disposing)
+		{
+			if (disposing)
+				_invoker.Dispose();
+
+			base.Dispose(disposing);
+		}
+	}
+}

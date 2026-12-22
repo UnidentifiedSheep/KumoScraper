@@ -192,6 +192,20 @@ public sealed class EfKumoStore(
 				.ConfigureAwait(false),
 			cancellationToken);
 
+	public Task<IReadOnlyList<FailureCount>> CountFailuresAsync(Guid runId, CancellationToken cancellationToken)
+		=> UseAsync<IReadOnlyList<FailureCount>>(async context =>
+			[
+				.. (await context.Failures
+					.AsNoTracking()
+					.Where(f => f.RunId == runId)
+					.GroupBy(f => new { f.Stage, f.Kind })
+					.Select(g => new { g.Key.Stage, g.Key.Kind, Count = g.Count() })
+					.ToListAsync(cancellationToken)
+					.ConfigureAwait(false))
+					.Select(g => new FailureCount(g.Stage, g.Kind, g.Count)),
+			],
+			cancellationToken);
+
 	public Task<IReadOnlyList<FailureRecord>> ListFailuresAsync(Guid runId, int limit, CancellationToken cancellationToken)
 		=> UseAsync<IReadOnlyList<FailureRecord>>(async context =>
 			[

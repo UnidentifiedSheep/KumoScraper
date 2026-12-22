@@ -34,7 +34,7 @@ public sealed class SerializationTests
 	[Fact]
 	public void Unknown_name_throws_with_hint()
 	{
-		var e = Assert.Throws<InvalidOperationException>(() => _types.Resolve("old.Name"));
+		var e = Assert.Throws<JournalFormatException>(() => _types.Resolve("old.Name"));
 
 		Assert.Contains("[KumoType(\"old.Name\")]", e.Message, StringComparison.Ordinal);
 	}
@@ -75,7 +75,7 @@ public sealed class SerializationTests
 	{
 		var serializer = new PayloadSerializer(_types);
 
-		var e = Assert.Throws<InvalidOperationException>(
+		var e = Assert.Throws<JournalFormatException>(
 			() => serializer.FromEntry(new JournalEntry(1, "shop.product", "{\"price\":\"oops\"}"u8.ToArray(), null)));
 
 		Assert.Contains("nullable", e.Message, StringComparison.Ordinal);

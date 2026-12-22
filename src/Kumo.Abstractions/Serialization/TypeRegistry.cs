@@ -58,7 +58,7 @@ public sealed class TypeRegistry
 
 		return _types.TryGetValue(name, out var type)
 			? type
-			: throw new InvalidOperationException(
+			: throw new JournalFormatException(
 				$"Type '{name}' is not registered. If the class was renamed, put [KumoType(\"{name}\")] on it.");
 	}
 }
