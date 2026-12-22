@@ -49,11 +49,24 @@ internal sealed partial class KumoHostedService(
 		}
 	}
 
+	/// <summary>The latest run unless it is completed, or failed on records the current types cannot read.</summary>
 	private async Task<RunInfo?> FindUnfinishedAsync(string pipeline, CancellationToken cancellationToken)
 	{
 		var runs = await store.ListRunsAsync(pipeline, cancellationToken).ConfigureAwait(false);
-		return runs.Count > 0 && runs[0].Status != RunStatus.Completed ? runs[0] : null;
+		if (runs.Count == 0 || runs[0].Status == RunStatus.Completed)
+			return null;
+
+		if (!runs[0].Incompatible)
+			return runs[0];
+
+		LogIncompatible(logger, pipeline, runs[0].Id);
+		return null;
 	}
+
+	[LoggerMessage(
+		Level = LogLevel.Warning,
+		Message = "Pipeline {Pipeline}: run {RunId} failed on records the current types cannot read; a new run starts. Fix the types and resume it by id to finish it.")]
+	private static partial void LogIncompatible(ILogger logger, string pipeline, Guid runId);
 
 	[LoggerMessage(Level = LogLevel.Information, Message = "Pipeline {Pipeline}: run {RunId} is {Status}.")]
 	private static partial void LogFinished(ILogger logger, string pipeline, Guid runId, RunStatus status);

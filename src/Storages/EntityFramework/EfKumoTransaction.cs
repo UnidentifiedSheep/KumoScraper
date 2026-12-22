@@ -89,7 +89,9 @@ internal sealed class EfKumoTransaction(
 		var finishedAt = RunEntity.FinishedAtFor(status, time.GetUtcNow());
 		var changed = await context.Runs
 			.Where(r => r.Id == runId && r.Status == expected)
-			.ExecuteUpdateAsync(s => s.SetProperty(r => r.Status, status).SetProperty(r => r.FinishedAt, finishedAt), cancellationToken)
+			.ExecuteUpdateAsync(
+				s => s.SetProperty(r => r.Status, status).SetProperty(r => r.FinishedAt, finishedAt).SetProperty(r => r.Incompatible, false),
+				cancellationToken)
 			.ConfigureAwait(false);
 		return changed > 0;
 	}

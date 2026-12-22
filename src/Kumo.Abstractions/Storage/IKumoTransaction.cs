@@ -27,7 +27,7 @@ public interface IKumoTransaction : IAsyncDisposable
 
 	Task RecordFailureAsync(NewFailure failure, CancellationToken cancellationToken);
 
-	/// <summary>Only if the run is still in <paramref name="expected"/>; false otherwise, so a status checked earlier cannot go stale.</summary>
+	/// <summary>Only if the run is still in <paramref name="expected"/>, so a status checked earlier cannot go stale; clears Incompatible.</summary>
 	Task<bool> ChangeRunStatusAsync(RunStatus expected, RunStatus status, CancellationToken cancellationToken);
 
 	/// <summary>Deletes the step's journal, offsets and failures, so it starts over.</summary>

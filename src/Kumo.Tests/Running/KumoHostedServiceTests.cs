@@ -118,6 +118,41 @@ public sealed class KumoHostedServiceTests : IDisposable
 	}
 
 	[Fact]
+	public async Task Failed_run_is_resumed_but_an_incompatible_one_is_left_for_a_new_run()
+	{
+		var http = new FakeHttp().On("https://shop.test/a", Ok("<h1>a</h1>"));
+		var sink = new TitleSink();
+		Guid failed;
+		using (var host = await BuildAsync(http, sink, o => o.StopApplicationWhenDone = true))
+		{
+			var store = host.Services.GetRequiredService<IKumoStore>();
+			failed = (await store.CreateRunAsync("test", Token)).Id;
+			await store.SetRunStatusAsync(failed, RunStatus.Failed, Token);
+
+			await RunUntilStoppedAsync(host);
+
+			var run = await LatestAsync(host);
+			Assert.Equal((failed, RunStatus.Completed), (run.Id, run.Status));
+		}
+
+		Guid incompatible;
+		using (var host = await BuildAsync(http, sink, o => o.StopApplicationWhenDone = true))
+		{
+			var store = host.Services.GetRequiredService<IKumoStore>();
+			incompatible = (await store.CreateRunAsync("test", Token)).Id;
+			await store.SetRunStatusAsync(incompatible, RunStatus.Failed, Token);
+			await store.MarkIncompatibleAsync(incompatible, Token);
+
+			await RunUntilStoppedAsync(host);
+
+			var latest = await LatestAsync(host);
+			Assert.NotEqual(incompatible, latest.Id);
+			Assert.Equal(RunStatus.Completed, latest.Status);
+			Assert.Equal(RunStatus.Failed, (await store.GetRunAsync(incompatible, Token))!.Status);
+		}
+	}
+
+	[Fact]
 	public void Run_on_start_names_an_added_pipeline_once()
 	{
 		Assert.Throws<ArgumentException>(() => new ServiceCollection().AddKumo(k => k.AddPipeline("a", _ => { }).RunOnStart("b")));

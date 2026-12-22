@@ -545,7 +545,11 @@ builder.Services.AddKumo(k => k
     .RunOnStart("autoparts", o => o.StopApplicationWhenDone = true));
 ```
 - `BackgroundService` запускает пайплайн при старте; по умолчанию продолжает последний незавершённый run
-  (`ResumeUnfinished`, можно выключить; `ReleaseLeases` как у `ResumeAsync`).
+  (`ResumeUnfinished`, можно выключить; `ReleaseLeases` как у `ResumeAsync`). `Failed` тоже продолжается:
+  при сбое sink'а или хранилища их повторы начинаются заново, а новый run упал бы так же и потерял прогресс.
+  Исключение — run, упавший на `JournalFormatException`: он помечен `Incompatible`, вместо него начинается
+  новый (warning в лог). Новый run тут выручает, потому что его журналы пусты. Старый можно доделать вручную
+  (`ResumeAsync(runId)`) после `[KumoType]` или nullable-поля; продолжение снимает пометку.
 - Остановка приложения (Ctrl+C) отменяет run → `Cancelled`, аренды отпускаются, следующий старт продолжает.
 - `StopApplicationWhenDone`: приложение останавливается, когда все такие run'ы закончились; упавший run
   ставит код выхода 1. Без него приложение продолжает работать (например, рядом с API).

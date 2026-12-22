@@ -15,6 +15,9 @@ public interface IKumoStore
 
 	Task SetPinnedAsync(Guid runId, bool pinned, CancellationToken cancellationToken);
 
+	/// <summary>The run cannot go on with the current types; cleared when it is resumed.</summary>
+	Task MarkIncompatibleAsync(Guid runId, CancellationToken cancellationToken);
+
 	Task DeleteRunAsync(Guid runId, CancellationToken cancellationToken);
 
 	/// <summary>By priority, then FIFO; leases that expire come back to the queue.</summary>

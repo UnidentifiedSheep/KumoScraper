@@ -73,6 +73,12 @@ public sealed class EfKumoStore(
 			runs => runs.ExecuteUpdateAsync(s => s.SetProperty(r => r.Pinned, pinned), cancellationToken),
 			cancellationToken);
 
+	public Task MarkIncompatibleAsync(Guid runId, CancellationToken cancellationToken)
+		=> UpdateRunAsync(
+			runId,
+			runs => runs.ExecuteUpdateAsync(s => s.SetProperty(r => r.Incompatible, true), cancellationToken),
+			cancellationToken);
+
 	/// <summary>In batches, each in its own turn at the writer, so a big run does not stall the runs that write meanwhile.</summary>
 	public async Task DeleteRunAsync(Guid runId, CancellationToken cancellationToken)
 	{

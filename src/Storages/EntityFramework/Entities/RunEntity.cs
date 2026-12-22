@@ -29,7 +29,9 @@ internal sealed class RunEntity
 
 	public bool Pinned { get; private set; }
 
+	public bool Incompatible { get; private set; }
+
 	public static long? FinishedAtFor(RunStatus status, DateTimeOffset now) => status == RunStatus.Running ? null : now.UtcTicks;
 
-	public RunInfo ToInfo() => new(Id, Pipeline, Status, Ticks.ToTime(StartedAt), Ticks.ToTime(FinishedAt), Pinned);
+	public RunInfo ToInfo() => new(Id, Pipeline, Status, Ticks.ToTime(StartedAt), Ticks.ToTime(FinishedAt), Pinned, Incompatible);
 }

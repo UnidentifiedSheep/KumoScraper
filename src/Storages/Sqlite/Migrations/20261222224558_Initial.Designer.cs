@@ -11,7 +11,7 @@ using Microsoft.EntityFrameworkCore.Storage.ValueConversion;
 namespace Kumo.Storage.Sqlite.Migrations
 {
     [DbContext(typeof(KumoDbContext))]
-    [Migration("20261222222122_Initial")]
+    [Migration("20261222224558_Initial")]
     partial class Initial
     {
         /// <inheritdoc />
@@ -160,6 +160,9 @@ namespace Kumo.Storage.Sqlite.Migrations
                         .HasColumnType("TEXT");
 
                     b.Property<long?>("FinishedAt")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<bool>("Incompatible")
                         .HasColumnType("INTEGER");
 
                     b.Property<bool>("Pinned")

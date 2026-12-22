@@ -32,7 +32,8 @@ namespace Kumo.Storage.Sqlite.Migrations
                     Status = table.Column<int>(type: "INTEGER", nullable: false),
                     StartedAt = table.Column<long>(type: "INTEGER", nullable: false),
                     FinishedAt = table.Column<long>(type: "INTEGER", nullable: true),
-                    Pinned = table.Column<bool>(type: "INTEGER", nullable: false)
+                    Pinned = table.Column<bool>(type: "INTEGER", nullable: false),
+                    Incompatible = table.Column<bool>(type: "INTEGER", nullable: false)
                 },
                 constraints: table =>
                 {

@@ -523,6 +523,20 @@ public abstract class KumoStoreContract : IAsyncLifetime
 	}
 
 	[Fact]
+	public async Task Incompatible_mark_stays_until_the_run_is_resumed()
+	{
+		var run = await Store.CreateRunAsync("shop", Token);
+		await Store.SetRunStatusAsync(run.Id, RunStatus.Failed, Token);
+
+		await Store.MarkIncompatibleAsync(run.Id, Token);
+		Assert.True((await Store.GetRunAsync(run.Id, Token))!.Incompatible);
+		Assert.True(Assert.Single(await Store.ListRunsAsync("shop", Token)).Incompatible);
+
+		await Do(run.Id, tx => tx.ChangeRunStatusAsync(RunStatus.Failed, RunStatus.Running, Token));
+		Assert.False((await Store.GetRunAsync(run.Id, Token))!.Incompatible);
+	}
+
+	[Fact]
 	public async Task Retention_check_is_kept_per_pipeline()
 	{
 		Assert.Null(await Store.GetRetentionCheckAsync("shop", Token));

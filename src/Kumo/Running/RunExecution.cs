@@ -1,4 +1,5 @@
 using Kumo.Abstractions.Failures;
+using Kumo.Abstractions.Serialization;
 using Kumo.Abstractions.Storage;
 using Kumo.Failures;
 using Kumo.Fetching;
@@ -56,6 +57,9 @@ internal sealed partial class RunExecution
 			await StopAsync(stop).ConfigureAwait(false);
 			var status = e is OperationCanceledException && cancellationToken.IsCancellationRequested ? RunStatus.Cancelled : RunStatus.Failed;
 			await Store.SetRunStatusAsync(_run.Id, status, CancellationToken.None).ConfigureAwait(false);
+			if (e is JournalFormatException)
+				await Store.MarkIncompatibleAsync(_run.Id, CancellationToken.None).ConfigureAwait(false);
+
 			throw;
 		}
 		finally

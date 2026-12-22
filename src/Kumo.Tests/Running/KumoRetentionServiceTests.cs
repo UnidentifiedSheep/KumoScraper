@@ -31,11 +31,12 @@ public sealed class KumoRetentionServiceTests
 			await runner.RunAsync("test", Token);
 
 		await host.StartAsync(Token);
-		await Until(async () => (await store.ListRunsAsync("test", Token)).Count == 2);
+		await Until(async () => await store.GetRetentionCheckAsync("test", Token) is not null);
 		await host.StopAsync(Token);
 
-		Assert.Contains(await store.ListRunsAsync("test", Token), r => r.Id == first.Id);
-		Assert.NotNull(await store.GetRetentionCheckAsync("test", Token));
+		var runs = await store.ListRunsAsync("test", Token);
+		Assert.Equal(2, runs.Count);
+		Assert.Contains(runs, r => r.Id == first.Id);
 	}
 
 	[Fact]
