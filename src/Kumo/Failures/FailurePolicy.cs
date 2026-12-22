@@ -32,9 +32,10 @@ internal sealed partial class FailurePolicy(IKumoExceptionHandler handler, IKumo
 		Exception exception,
 		int attempt,
 		JournalEntry? entry = null,
-		QueuedRequest? request = null)
+		QueuedRequest? request = null,
+		int items = 1)
 	{
-		var failure = new KumoFailure(kind, role, runId, pipeline, stage, exception, attempt, entry, request);
+		var failure = new KumoFailure(kind, role, runId, pipeline, stage, exception, attempt, entry, request, items);
 		FailureDecision decision;
 		try
 		{

@@ -4,6 +4,7 @@ using Kumo.Abstractions.Processing;
 using Kumo.Abstractions.Storage;
 using Kumo.Fetching;
 using Kumo.Running;
+using Kumo.Sinks;
 using Kumo.Storage.EntityFramework;
 using Kumo.Storage.Sqlite;
 using Microsoft.Extensions.DependencyInjection;
@@ -52,11 +53,11 @@ public sealed class ShopRunTests
 		Assert.Equal(Pages.Count, counts.Done);
 	}
 
-	private sealed class ListSink : ISink<Product>
+	private sealed class ListSink : ItemSink<Product>
 	{
 		public ConcurrentQueue<Product> Items { get; } = new();
 
-		public ValueTask WriteAsync(Product item, CancellationToken cancellationToken)
+		protected override ValueTask WriteAsync(Product item, ItemOrigin origin, CancellationToken cancellationToken)
 		{
 			Items.Enqueue(item);
 			return ValueTask.CompletedTask;

@@ -8,6 +8,7 @@ using Kumo.Fetching;
 using Kumo.Pages.Html;
 using Kumo.Pipelines;
 using Kumo.Running;
+using Kumo.Sinks;
 using Kumo.Storage.EntityFramework;
 using Kumo.Storage.Sqlite;
 using Kumo.Tests.Fetching;
@@ -607,7 +608,7 @@ public sealed class KumoRunnerTests
 		public void Dispose() => tracker.Disposing();
 	}
 
-	private sealed class ListSink : ISink<Shout>, IDisposable
+	private sealed class ListSink : ItemSink<Shout>, IDisposable
 	{
 		private readonly ConcurrentQueue<Shout> _items = new();
 
@@ -617,7 +618,7 @@ public sealed class KumoRunnerTests
 
 		public void Dispose() => IsDisposed = true;
 
-		public ValueTask WriteAsync(Shout item, CancellationToken cancellationToken)
+		protected override ValueTask WriteAsync(Shout item, ItemOrigin origin, CancellationToken cancellationToken)
 		{
 			_items.Enqueue(item);
 			return ValueTask.CompletedTask;

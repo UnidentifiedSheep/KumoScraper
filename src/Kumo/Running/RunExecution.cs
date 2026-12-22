@@ -48,6 +48,7 @@ internal sealed partial class RunExecution
 		{
 			var completion = await StartAsync(stop.Token, cancellationToken).ConfigureAwait(false);
 			await WaitUntilCompleteAsync(completion, cancellationToken).ConfigureAwait(false);
+			await CompleteSinksAsync(cancellationToken).ConfigureAwait(false);
 			await StopAsync(stop).ConfigureAwait(false);
 			await Store.SetRunStatusAsync(_run.Id, RunStatus.Completed, cancellationToken).ConfigureAwait(false);
 			finished = await Store.GetRunAsync(_run.Id, cancellationToken).ConfigureAwait(false);
@@ -150,6 +151,13 @@ internal sealed partial class RunExecution
 		// A stop decided while the last stages completed still fails the run.
 		if (_failures.Stopped.IsFaulted)
 			await _failures.Stopped.ConfigureAwait(false);
+	}
+
+	// Once per sink instance: the workers of a sink given as one instance share it.
+	private async Task CompleteSinksAsync(CancellationToken cancellationToken)
+	{
+		foreach (var consumer in _consumers.OfType<ICompletingConsumer>().DistinctBy(c => c.Sink, ReferenceEqualityComparer.Instance))
+			await consumer.CompleteAsync(_run.Id, cancellationToken).ConfigureAwait(false);
 	}
 
 	// Never throws: whatever happens here, the run still gets its final status.

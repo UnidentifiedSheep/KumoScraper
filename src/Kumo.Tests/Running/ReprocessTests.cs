@@ -5,6 +5,7 @@ using Kumo.Abstractions.Storage;
 using Kumo.Fetching;
 using Kumo.Pipelines;
 using Kumo.Running;
+using Kumo.Sinks;
 using Kumo.Storage.EntityFramework;
 using Kumo.Storage.Sqlite;
 using Kumo.Tests.Fetching;
@@ -188,22 +189,22 @@ public sealed class ReprocessTests : IDisposable
 			=> await run is { } info ? info with { Status = RunStatus.Completed } : null;
 	}
 
-	public sealed class ShoutSink : ISink<Shout>
+	public sealed class ShoutSink : ItemSink<Shout>
 	{
 		private readonly ConcurrentQueue<Shout> _items = new();
 
 		public IReadOnlyList<Shout> Items => [.. _items];
 
-		public ValueTask WriteAsync(Shout item, CancellationToken cancellationToken)
+		protected override ValueTask WriteAsync(Shout item, ItemOrigin origin, CancellationToken cancellationToken)
 		{
 			_items.Enqueue(item);
 			return ValueTask.CompletedTask;
 		}
 	}
 
-	public sealed class TitleSink : ISink<Title>
+	public sealed class TitleSink : ItemSink<Title>
 	{
-		public ValueTask WriteAsync(Title item, CancellationToken cancellationToken) => ValueTask.CompletedTask;
+		protected override ValueTask WriteAsync(Title item, ItemOrigin origin, CancellationToken cancellationToken) => ValueTask.CompletedTask;
 	}
 
 	private sealed class Shared(HttpMessageHandler inner) : HttpMessageHandler

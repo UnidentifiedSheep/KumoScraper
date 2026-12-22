@@ -69,4 +69,8 @@ internal sealed record SinkStep(string Name, StepSource Source, bool Streaming, 
 	public override IEnumerable<Type> Types => [Source.Type];
 
 	public override StageRole Role => StageRole.Sink;
+
+	public int BatchSize { get; init; } = DefaultBatchSize;
+
+	public const int DefaultBatchSize = 100;
 }

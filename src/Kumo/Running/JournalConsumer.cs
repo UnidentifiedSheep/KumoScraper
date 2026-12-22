@@ -8,7 +8,7 @@ namespace Kumo.Running;
 /// <summary>Reads its source journal from its offset; each entry's output and offset are committed together.</summary>
 internal abstract class JournalConsumer : IAsyncDisposable
 {
-	private const int BatchSize = 50;
+	private const int DefaultReadSize = 50;
 
 	private object? _owned;
 	private IAsyncDisposable? _scope;
@@ -30,6 +30,9 @@ internal abstract class JournalConsumer : IAsyncDisposable
 
 	public StepDefinition Definition => Step;
 
+	/// <summary>Entries read at a time.</summary>
+	protected virtual int ReadSize => DefaultReadSize;
+
 	/// <summary>Until cancelled; a waiting step starts reading only when <paramref name="sourceComplete"/> finishes.</summary>
 	public async Task RunAsync(Guid runId, Task sourceComplete, CancellationToken cancellationToken)
 	{
@@ -42,7 +45,7 @@ internal abstract class JournalConsumer : IAsyncDisposable
 			try
 			{
 				var offset = await Context.Store.GetOffsetAsync(runId, Name, Context.Partition.Index, cancellationToken).ConfigureAwait(false);
-				var entries = await Context.Store.ReadAsync(runId, Source, offset, BatchSize, Context.Partition, cancellationToken)
+				var entries = await Context.Store.ReadAsync(runId, Source, offset, ReadSize, Context.Partition, cancellationToken)
 					.ConfigureAwait(false);
 				failedReads = 0;
 
@@ -52,11 +55,8 @@ internal abstract class JournalConsumer : IAsyncDisposable
 					continue;
 				}
 
-				foreach (var entry in entries)
-				{
-					if (!await ConsumeSafelyAsync(runId, entry, cancellationToken).ConfigureAwait(false))
-						return;
-				}
+				if (!await ConsumeBatchAsync(runId, entries, cancellationToken).ConfigureAwait(false))
+					return;
 			}
 			catch (Exception e) when (e is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
 			{
@@ -108,6 +108,18 @@ internal abstract class JournalConsumer : IAsyncDisposable
 	}
 
 	protected abstract Task ConsumeAsync(Guid runId, JournalEntry entry, CancellationToken cancellationToken);
+
+	/// <summary>Entry by entry, each with its own failure decisions; false when the run stops.</summary>
+	protected virtual async Task<bool> ConsumeBatchAsync(Guid runId, IReadOnlyList<JournalEntry> entries, CancellationToken cancellationToken)
+	{
+		foreach (var entry in entries)
+		{
+			if (!await ConsumeSafelyAsync(runId, entry, cancellationToken).ConfigureAwait(false))
+				return false;
+		}
+
+		return true;
+	}
 
 	protected Task CommitOffsetAsync(IKumoTransaction transaction, JournalEntry entry, CancellationToken cancellationToken)
 		=> transaction.CommitOffsetAsync(Name, Context.Partition.Index, entry.Seq, cancellationToken);

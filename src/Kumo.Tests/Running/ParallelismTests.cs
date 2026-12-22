@@ -7,6 +7,7 @@ using Kumo.Fetching;
 using Kumo.Pages.Html;
 using Kumo.Pipelines;
 using Kumo.Running;
+using Kumo.Sinks;
 using Kumo.Storage.EntityFramework;
 using Kumo.Storage.Sqlite;
 using Kumo.Tests.Fetching;
@@ -240,7 +241,7 @@ public sealed class ParallelismTests
 		public void Wrote() => Interlocked.Increment(ref _writes);
 	}
 
-	public sealed class CountingSink : ISink<Title>
+	public sealed class CountingSink : ItemSink<Title>
 	{
 		private readonly SinkCounter _counter;
 
@@ -250,7 +251,7 @@ public sealed class ParallelismTests
 			counter.Created();
 		}
 
-		public ValueTask WriteAsync(Title item, CancellationToken cancellationToken)
+		protected override ValueTask WriteAsync(Title item, ItemOrigin origin, CancellationToken cancellationToken)
 		{
 			_counter.Wrote();
 			return ValueTask.CompletedTask;
@@ -268,13 +269,13 @@ public sealed class ParallelismTests
 
 	public sealed class ItemPage : HtmlPage;
 
-	public sealed class TitleSink : ISink<Title>
+	public sealed class TitleSink : ItemSink<Title>
 	{
 		private readonly ConcurrentQueue<Title> _items = new();
 
 		public IReadOnlyList<Title> Items => [.. _items];
 
-		public ValueTask WriteAsync(Title item, CancellationToken cancellationToken)
+		protected override ValueTask WriteAsync(Title item, ItemOrigin origin, CancellationToken cancellationToken)
 		{
 			_items.Enqueue(item);
 			return ValueTask.CompletedTask;

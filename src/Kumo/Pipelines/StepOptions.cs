@@ -12,6 +12,8 @@ public sealed class StepOptions
 
 	internal int Degree { get; private set; } = 1;
 
+	internal int? BatchSize { get; private set; }
+
 	/// <summary>Wins over <c>[KumoStep]</c> and the type name.</summary>
 	public StepOptions Named(string name)
 	{
@@ -44,6 +46,14 @@ public sealed class StepOptions
 		return this;
 	}
 
+	/// <summary>Sinks only: up to this many items per write and per offset commit; 100 by default.</summary>
+	public StepOptions Batch(int items)
+	{
+		ArgumentOutOfRangeException.ThrowIfLessThan(items, 1);
+		BatchSize = items;
+		return this;
+	}
+
 	internal static StepOptions Of(Action<StepOptions>? configure)
 	{
 		var options = new StepOptions();
@@ -61,6 +71,12 @@ public sealed class StepOptions
 		return ParentDepth is null
 			? 0
 			: throw new ArgumentException($"WithParents applies to steps that read pages; '{step}' reads {source.Type.Name}.");
+	}
+
+	internal void EnsureNoBatch(string step)
+	{
+		if (BatchSize is not null)
+			throw new ArgumentException($"Batch applies to sinks; '{step}' is not one.");
 	}
 
 	internal void EnsureNoName(string name)

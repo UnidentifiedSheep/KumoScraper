@@ -204,6 +204,14 @@ public sealed class PipelineBuilderTests
 	}
 
 	[Fact]
+	public void Batch_is_for_sinks_and_a_file_sink_has_no_workers_of_its_own()
+	{
+		Assert.Throws<ArgumentException>(() => Build(p => p.Site("shop").Process<TitleProcessor, Title>(o => o.Batch(10))));
+		Assert.Throws<ArgumentException>(() => Build(p => p.Site("shop").Process<TitleProcessor, Title>().SaveTo<CsvSink<Title>>(o => o.Parallelism(2))));
+		Assert.Equal(50, Assert.IsType<SinkStep>(Build(p => p.Site("shop").Process<TitleProcessor, Title>().SaveTo<TitleSink>(o => o.Batch(50))).Steps[1]).BatchSize);
+	}
+
+	[Fact]
 	public void Registered_types_are_in_the_registry()
 	{
 		var builder = new KumoBuilder().AddPipeline("test", p => p.Site("shop")).RegisterType<Unused>();
@@ -339,9 +347,9 @@ public sealed class PipelineBuilderTests
 		public void Define(PipelineBuilder pipeline) => pipeline.Site("shop");
 	}
 
-	public sealed class TitleSink : ISink<Title>
+	public sealed class TitleSink : ItemSink<Title>
 	{
-		public ValueTask WriteAsync(Title item, CancellationToken cancellationToken) => ValueTask.CompletedTask;
+		protected override ValueTask WriteAsync(Title item, ItemOrigin origin, CancellationToken cancellationToken) => ValueTask.CompletedTask;
 	}
 
 	public sealed class OnlyRequestedPage : HtmlPage;
@@ -387,8 +395,8 @@ public sealed class PipelineBuilderTests
 		}
 	}
 
-	public sealed class NullSink : ISink<Shout>
+	public sealed class NullSink : ItemSink<Shout>
 	{
-		public ValueTask WriteAsync(Shout item, CancellationToken cancellationToken) => ValueTask.CompletedTask;
+		protected override ValueTask WriteAsync(Shout item, ItemOrigin origin, CancellationToken cancellationToken) => ValueTask.CompletedTask;
 	}
 }

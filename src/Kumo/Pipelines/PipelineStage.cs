@@ -1,4 +1,5 @@
 using Kumo.Abstractions.Processing;
+using Kumo.Sinks;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace Kumo.Pipelines;
@@ -51,7 +52,13 @@ public sealed class PipelineStage<T>
 	public void SaveTo<TSink>(Action<StepOptions>? configure = null) where TSink : class, ISink<T>
 	{
 		var options = StepOptions.Of(configure);
-		AddSink(options.NameOr(typeof(TSink)), options, services => ActivatorUtilities.CreateInstance<TSink>(services), ownsSink: true);
+		var name = options.NameOr(typeof(TSink));
+
+		// Each worker would get its own instance, all of them writing the same file.
+		if (options.Degree > 1 && typeof(FileSink<T>).IsAssignableFrom(typeof(TSink)))
+			throw new ArgumentException($"File sink '{name}' cannot have workers of its own; give SaveTo one shared instance instead.");
+
+		AddSink(name, options, services => ActivatorUtilities.CreateInstance<TSink>(services), ownsSink: true);
 	}
 
 	public void SaveTo(ISink<T> sink, Action<StepOptions>? configure = null)
@@ -75,6 +82,7 @@ public sealed class PipelineStage<T>
 	private PipelineStage<TOutput> Add<TOutput>(string name, StepOptions options, Type declarer, Func<IServiceProvider, object> create)
 	{
 		var source = StepSource.Output(_step, typeof(T));
+		options.EnsureNoBatch(name);
 		_pipeline.Add(new ProcessStep(name, source, options.DepthFor(name, source, 0), options.IsStreaming, declarer, create, typeof(TOutput))
 		{
 			Parallelism = options.Degree,
@@ -86,6 +94,10 @@ public sealed class PipelineStage<T>
 	{
 		var source = StepSource.Output(_step, typeof(T));
 		options.DepthFor(name, source, 0);
-		_pipeline.Add(new SinkStep(name, source, options.IsStreaming, create, ownsSink) { Parallelism = options.Degree });
+		_pipeline.Add(new SinkStep(name, source, options.IsStreaming, create, ownsSink)
+		{
+			Parallelism = options.Degree,
+			BatchSize = options.BatchSize ?? SinkStep.DefaultBatchSize,
+		});
 	}
 }

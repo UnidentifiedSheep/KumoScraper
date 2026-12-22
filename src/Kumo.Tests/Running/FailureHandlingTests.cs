@@ -10,6 +10,7 @@ using Kumo.Failures;
 using Kumo.Fetching;
 using Kumo.Pipelines;
 using Kumo.Running;
+using Kumo.Sinks;
 using Kumo.Storage.EntityFramework;
 using Kumo.Storage.Sqlite;
 using Kumo.Tests.Fetching;
@@ -273,14 +274,14 @@ public sealed class FailureHandlingTests
 		}
 	}
 
-	public sealed class TitleSink(int failures = 0) : ISink<Title>
+	public sealed class TitleSink(int failures = 0) : ItemSink<Title>
 	{
 		private readonly ConcurrentQueue<Title> _items = new();
 		private int _failures = failures;
 
 		public IReadOnlyList<Title> Items => [.. _items];
 
-		public ValueTask WriteAsync(Title item, CancellationToken cancellationToken)
+		protected override ValueTask WriteAsync(Title item, ItemOrigin origin, CancellationToken cancellationToken)
 		{
 			if (Interlocked.Decrement(ref _failures) >= 0)
 				throw new IOException("sink down");

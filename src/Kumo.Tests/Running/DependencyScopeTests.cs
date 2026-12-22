@@ -4,6 +4,7 @@ using Kumo.Abstractions.Processing;
 using Kumo.Abstractions.Storage;
 using Kumo.Fetching;
 using Kumo.Running;
+using Kumo.Sinks;
 using Kumo.Storage.EntityFramework;
 using Kumo.Storage.Sqlite;
 using Kumo.Tests.Fetching;
@@ -70,9 +71,9 @@ public sealed class DependencyScopeTests
 		public void Dispose() => IsDisposed = true;
 	}
 
-	public sealed class ConnectedSink(Connection connection, Made made) : ISink<Title>
+	public sealed class ConnectedSink(Connection connection, Made made) : ItemSink<Title>
 	{
-		public ValueTask WriteAsync(Title item, CancellationToken cancellationToken)
+		protected override ValueTask WriteAsync(Title item, ItemOrigin origin, CancellationToken cancellationToken)
 		{
 			ObjectDisposedException.ThrowIf(connection.IsDisposed, connection);
 			made.Writes.Add(item.Value);

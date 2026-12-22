@@ -2,6 +2,7 @@ using Kumo.Abstractions.Processing;
 using Kumo.Abstractions.Storage;
 using Kumo.Fetching;
 using Kumo.Running;
+using Kumo.Sinks;
 using Kumo.Storage.EntityFramework;
 using Kumo.Storage.Sqlite;
 using Kumo.Tests.Fetching;
@@ -93,9 +94,9 @@ public sealed class KumoRetentionServiceTests
 			await Task.Delay(10, timeout.Token);
 	}
 
-	private sealed class NullSink : ISink<Title>
+	private sealed class NullSink : ItemSink<Title>
 	{
-		public ValueTask WriteAsync(Title item, CancellationToken cancellationToken) => ValueTask.CompletedTask;
+		protected override ValueTask WriteAsync(Title item, ItemOrigin origin, CancellationToken cancellationToken) => ValueTask.CompletedTask;
 	}
 
 	private sealed class Shared(HttpMessageHandler inner) : HttpMessageHandler

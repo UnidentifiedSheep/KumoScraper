@@ -4,6 +4,7 @@ using Kumo.Abstractions.Storage;
 using Kumo.Fetching;
 using Kumo.Pipelines;
 using Kumo.Running;
+using Kumo.Sinks;
 using Kumo.Storage.EntityFramework;
 using Kumo.Storage.Sqlite;
 using Kumo.Tests.Fetching;
@@ -202,13 +203,13 @@ public sealed class KumoHostedServiceTests : IDisposable
 			await Task.Delay(10, timeout.Token);
 	}
 
-	public sealed class TitleSink(bool fails = false) : ISink<Title>
+	public sealed class TitleSink(bool fails = false) : ItemSink<Title>
 	{
 		private readonly ConcurrentQueue<Title> _items = new();
 
 		public IReadOnlyList<Title> Items => [.. _items];
 
-		public ValueTask WriteAsync(Title item, CancellationToken cancellationToken)
+		protected override ValueTask WriteAsync(Title item, ItemOrigin origin, CancellationToken cancellationToken)
 		{
 			if (fails)
 				throw new IOException("sink down");

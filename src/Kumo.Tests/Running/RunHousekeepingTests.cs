@@ -8,6 +8,7 @@ using Kumo.Abstractions.Storage;
 using Kumo.Fetching;
 using Kumo.Pipelines;
 using Kumo.Running;
+using Kumo.Sinks;
 using Kumo.Storage.EntityFramework;
 using Kumo.Storage.Sqlite;
 using Kumo.Tests.Fetching;
@@ -161,26 +162,26 @@ public sealed class RunHousekeepingTests
 		return provider;
 	}
 
-	public sealed class GatedSink : ISink<Title>
+	public sealed class GatedSink : ItemSink<Title>
 	{
 		public TaskCompletionSource Gate { get; set; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
 		public TaskCompletionSource Entered { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
-		public async ValueTask WriteAsync(Title item, CancellationToken cancellationToken)
+		protected override async ValueTask WriteAsync(Title item, ItemOrigin origin, CancellationToken cancellationToken)
 		{
 			Entered.TrySetResult();
 			await Gate.Task.WaitAsync(cancellationToken);
 		}
 	}
 
-	public sealed class TitleSink : ISink<Title>
+	public sealed class TitleSink : ItemSink<Title>
 	{
 		private readonly ConcurrentQueue<Title> _items = new();
 
 		public IReadOnlyList<Title> Items => [.. _items];
 
-		public ValueTask WriteAsync(Title item, CancellationToken cancellationToken)
+		protected override ValueTask WriteAsync(Title item, ItemOrigin origin, CancellationToken cancellationToken)
 		{
 			_items.Enqueue(item);
 			return ValueTask.CompletedTask;

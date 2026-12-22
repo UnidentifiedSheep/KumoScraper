@@ -1,28 +1,19 @@
+using System.Text;
 using System.Text.Json;
-using Kumo.Abstractions.Processing;
 
 namespace Kumo.Sinks;
 
-/// <summary>One JSON object per line, appended.</summary>
-public sealed class JsonLinesSink<T>(string path, JsonSerializerOptions? options = null) : ISink<T>, IDisposable
+/// <summary>One JSON object per line.</summary>
+public sealed class JsonLinesSink<T>(string path, JsonSerializerOptions? options = null) : FileSink<T>(path)
 {
 	private readonly JsonSerializerOptions _options = options ?? JsonSerializerOptions.Web;
-	private readonly SemaphoreSlim _lock = new(1, 1);
 
-	public async ValueTask WriteAsync(T item, CancellationToken cancellationToken)
+	protected override string Format(IEnumerable<T> items, bool startsFile)
 	{
-		var line = JsonSerializer.Serialize(item, _options) + "\n";
+		var text = new StringBuilder();
+		foreach (var item in items)
+			text.Append(JsonSerializer.Serialize(item, _options)).Append('\n');
 
-		await _lock.WaitAsync(cancellationToken).ConfigureAwait(false);
-		try
-		{
-			await File.AppendAllTextAsync(path, line, cancellationToken).ConfigureAwait(false);
-		}
-		finally
-		{
-			_lock.Release();
-		}
+		return text.ToString();
 	}
-
-	public void Dispose() => _lock.Dispose();
 }
