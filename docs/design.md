@@ -495,12 +495,21 @@ var run = await runner.RunAsync("autoparts");                      // новый
 await runner.ResumeAsync(run.Id);                                  // продолжить после падения
 await runner.ResumeAsync("autoparts");                             // последний run пайплайна
 await runner.ResumeAsync(run.Id, new ResumeOptions { ReleaseLeases = true }); // старый процесс точно мёртв
-await runner.ReprocessAsync(runId, from: "parser-v2");             // только обработка по raw, без сети
+await runner.ReprocessAsync(runId);                                // отставшие шаги догоняют по raw, без сети
+await runner.ReprocessAsync(runId, from: "parser-v2");             // этот шаг и всё после него — заново
 await runner.PinAsync(runId);                                      // не удалять по политике хранения
 await runner.CleanupAsync("autoparts");                            // применить политику хранения сейчас
 var stats = await runner.GetStatsAsync(runId);                     // очереди, выход шагов, сбои
 ```
 
+- **Перепарсинг** (`ReprocessAsync`) — только для `Completed` run'а, по сохранённым страницам, без сети:
+  загрузчики, навигаторы и `StartFrom` не запускаются, сайты сразу считаются завершёнными. Без `from`
+  догоняют шаги, которые отстали (добавленный шаг читает журнал с нуля, остальные стоят на месте).
+  С `from` этот шаг и все, кто читает его выход (прямо или через цепочку), сбрасываются одной транзакцией
+  (журнал, позиции, сбои) и считаются заново; sink'и получат элементы ещё раз, поэтому upsert. Переименовали
+  шаг — перепарсинг `from` него, иначе шаги после него остались бы с позициями старого журнала. `from`
+  навигатора или цепочка до `StartFrom` — ошибка: им нужна сеть. Run на время перепарсинга `Running`,
+  в конце снова `Completed` (или `Failed`/`Cancelled`).
 - **Продолжить можно** `Running` (процесс умер), `Cancelled` и `Failed`; `Completed` — ошибка.
 - **Стартовые запросы** добавляются и при продолжении: уже стоящие в очереди отсекаются по отпечатку,
   новые `Start(url)` пайплайна скачаются.

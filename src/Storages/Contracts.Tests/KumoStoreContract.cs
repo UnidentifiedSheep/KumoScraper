@@ -464,6 +464,30 @@ public abstract class KumoStoreContract : IAsyncLifetime
 	}
 
 	[Fact]
+	public async Task Reset_step_deletes_only_its_journal_offsets_and_failures()
+	{
+		var run = await Store.CreateRunAsync("shop", Token);
+		await Append(run.Id, "parser", "a", "b");
+		await Append(run.Id, "pages", "p");
+		await Do(run.Id, async tx =>
+		{
+			await tx.CommitOffsetAsync("parser", 0, 1, Token);
+			await tx.CommitOffsetAsync("parser", 1, 0, Token);
+			await tx.CommitOffsetAsync("sink", 0, 2, Token);
+			await tx.RecordFailureAsync(new NewFailure(FailureKind.Entry, "parser", "boom"), Token);
+			await tx.RecordFailureAsync(new NewFailure(FailureKind.Entry, "sink", "down"), Token);
+		});
+
+		await Do(run.Id, tx => tx.ResetStepAsync("parser", Token));
+
+		Assert.Equal(0, await Store.LastSeqAsync(run.Id, "parser", Token));
+		Assert.Empty(await Store.GetOffsetsAsync(run.Id, "parser", Token));
+		Assert.Equal("down", Assert.Single(await Store.ListFailuresAsync(run.Id, 10, Token)).Error);
+		Assert.Equal(1, await Store.LastSeqAsync(run.Id, "pages", Token));
+		Assert.Equal(2, await Store.GetOffsetAsync(run.Id, "sink", 0, Token));
+	}
+
+	[Fact]
 	public async Task Deleted_run_takes_its_failures()
 	{
 		var run = await Store.CreateRunAsync("shop", Token);

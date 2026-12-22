@@ -27,6 +27,12 @@ public interface IKumoRunner
 	Task<RunInfo> ResumeAsync<TDefinition>(ResumeOptions options, CancellationToken cancellationToken = default)
 		where TDefinition : IPipelineDefinition;
 
+	/// <summary>
+	/// Processing of a completed run over its stored pages, no network: steps that are behind catch up;
+	/// with <paramref name="from"/> that step and everything after it start over. Navigators and StartFrom do not run.
+	/// </summary>
+	Task<RunInfo> ReprocessAsync(Guid runId, string? from = null, CancellationToken cancellationToken = default);
+
 	/// <summary>A pinned run is never deleted by the retention of its pipeline.</summary>
 	Task PinAsync(Guid runId, CancellationToken cancellationToken = default);
 

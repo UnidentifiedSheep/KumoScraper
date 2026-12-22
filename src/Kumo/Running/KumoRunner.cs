@@ -4,6 +4,7 @@ using Kumo.Abstractions.Serialization;
 using Kumo.Abstractions.Storage;
 using Kumo.Failures;
 using Kumo.Fetching;
+using Kumo.Fetching.Verdicts;
 using Kumo.Pipelines;
 using Kumo.Serialization;
 using Microsoft.Extensions.DependencyInjection;
@@ -28,7 +29,7 @@ internal sealed partial class KumoRunner(
 	{
 		var definition = pipelines.Get(pipeline);
 		var run = await store.CreateRunAsync(definition.Name, cancellationToken).ConfigureAwait(false);
-		return await ExecuteAsync(definition, run, releaseLeases: false, cancellationToken).ConfigureAwait(false);
+		return await ExecuteAsync(definition, run, releaseLeases: false, reprocess: false, cancellationToken).ConfigureAwait(false);
 	}
 
 	public Task<RunInfo> RunAsync<TDefinition>(CancellationToken cancellationToken = default)
@@ -78,10 +79,60 @@ internal sealed partial class KumoRunner(
 
 		var definition = pipelines.Get(run.Pipeline);
 		await store.SetRunStatusAsync(run.Id, RunStatus.Running, cancellationToken).ConfigureAwait(false);
-		return await ExecuteAsync(definition, run, options.ReleaseLeases, cancellationToken).ConfigureAwait(false);
+		return await ExecuteAsync(definition, run, options.ReleaseLeases, reprocess: false, cancellationToken).ConfigureAwait(false);
 	}
 
-	private async Task<RunInfo> ExecuteAsync(PipelinePlan definition, RunInfo run, bool releaseLeases, CancellationToken cancellationToken)
+	public async Task<RunInfo> ReprocessAsync(Guid runId, string? from = null, CancellationToken cancellationToken = default)
+	{
+		var run = await store.GetRunAsync(runId, cancellationToken).ConfigureAwait(false)
+			?? throw new ArgumentException($"No run {runId}.", nameof(runId));
+		if (run.Status != RunStatus.Completed)
+			throw new InvalidOperationException($"Run {run.Id} is {run.Status}; resume it, reprocessing is for completed runs.");
+
+		var definition = pipelines.Get(run.Pipeline);
+		var reset = from is null ? [] : Downstream(definition, from);
+		if (_active.ContainsKey(run.Id))
+			throw new InvalidOperationException($"Run {run.Id} is already running in this process.");
+
+		await store.RunAsync(
+				run.Id,
+				async tx =>
+				{
+					foreach (var step in reset)
+						await tx.ResetStepAsync(step, cancellationToken).ConfigureAwait(false);
+				},
+				cancellationToken)
+			.ConfigureAwait(false);
+		await store.SetRunStatusAsync(run.Id, RunStatus.Running, cancellationToken).ConfigureAwait(false);
+		return await ExecuteAsync(definition, run, releaseLeases: false, reprocess: true, cancellationToken).ConfigureAwait(false);
+	}
+
+	/// <summary>The step and every step that reads, directly or not, what it writes.</summary>
+	private static List<string> Downstream(PipelinePlan definition, string from)
+	{
+		var start = definition.Steps.FirstOrDefault(s => s.Name == from)
+			?? throw new ArgumentException(
+				$"Pipeline '{definition.Name}' has no step '{from}'; there are: {string.Join(", ", definition.Steps.Select(s => s.Name))}.",
+				nameof(from));
+		if (start is NavigateStep or FeedStep)
+			throw new ArgumentException($"Step '{from}' makes requests; reprocessing runs without the network.", nameof(from));
+
+		var steps = new List<StepDefinition> { start };
+		for (var i = 0; i < steps.Count; i++)
+			steps.AddRange(definition.Steps.Where(s => s.Source.Step == steps[i].Name && !steps.Contains(s)));
+
+		if (steps.Find(s => s is FeedStep) is { } feed)
+			throw new InvalidOperationException($"Reprocessing from '{from}' would reach StartFrom '{feed.Name}', which needs the network.");
+
+		return [.. steps.Select(s => s.Name)];
+	}
+
+	private async Task<RunInfo> ExecuteAsync(
+		PipelinePlan definition,
+		RunInfo run,
+		bool releaseLeases,
+		bool reprocess,
+		CancellationToken cancellationToken)
 	{
 		if (!_active.TryAdd(run.Id, 0))
 			throw new InvalidOperationException($"Run {run.Id} is already running in this process.");
@@ -101,21 +152,37 @@ internal sealed partial class KumoRunner(
 		try
 		{
 			// Start requests already queued are skipped by fingerprint, so a resumed run gets only new ones.
-			await EnqueueStartAsync(run.Id, definition, cancellationToken).ConfigureAwait(false);
+			if (!reprocess)
+				await EnqueueStartAsync(run.Id, definition, cancellationToken).ConfigureAwait(false);
+
 			if (releaseLeases)
 				await ReleaseAllLeasesAsync(run.Id, definition, cancellationToken).ConfigureAwait(false);
 
-			foreach (var step in definition.Steps)
+			foreach (var step in definition.Steps.Where(s => !reprocess || !MakesRequests(s)))
 			{
 				var workers = await PrepareOffsetsAsync(run.Id, step, logging, cancellationToken).ConfigureAwait(false);
 				for (var index = 0; index < workers; index++)
 					consumers.Add(ConsumerFactory.Create(services, step, Context(failures, new Partition(index, workers))));
 			}
 
-			foreach (var site in definition.Sites)
-				fetchers.Add(SiteFetcherFactory.Create(services, definition.Name, site, failures));
+			if (!reprocess)
+			{
+				foreach (var site in definition.Sites)
+					fetchers.Add(SiteFetcherFactory.Create(services, definition.Name, site, failures));
+			}
 
 			var stages = new StageTracker(definition);
+
+			// Without the network nothing new is fetched: sites and the steps that feed them are complete.
+			if (reprocess)
+			{
+				foreach (var site in definition.Sites)
+					stages.Complete(StageKey.OfSite(site.Name));
+
+				foreach (var step in definition.Steps.Where(MakesRequests))
+					stages.Complete(StageKey.OfStep(step.Name));
+			}
+
 			loops.AddRange(fetchers.Select(f => f.RunAsync(run.Id, stop.Token)));
 			loops.AddRange(consumers.Select(c => c.RunAsync(run.Id, stages.Completion(c.Definition.Source.Producer), stop.Token)));
 
@@ -275,6 +342,8 @@ internal sealed partial class KumoRunner(
 
 		return step.Parallelism;
 	}
+
+	private static bool MakesRequests(StepDefinition step) => step is NavigateStep or FeedStep;
 
 	private ConsumerContext Context(FailurePolicy failures, Partition partition)
 		=> new(

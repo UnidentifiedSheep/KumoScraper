@@ -2,6 +2,7 @@ using Kumo.Abstractions.Http;
 using Kumo.Abstractions.Serialization;
 using Kumo.Abstractions.Storage;
 using Kumo.Storage.EntityFramework.Entities;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Storage;
 
 namespace Kumo.Storage.EntityFramework;
@@ -76,6 +77,15 @@ internal sealed class EfKumoTransaction(
 	{
 		context.Failures.Add(new FailureEntity(runId, failure, time.GetUtcNow()));
 		await context.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
+	}
+
+	public async Task ResetStepAsync(string stepName, CancellationToken cancellationToken)
+	{
+		ArgumentException.ThrowIfNullOrWhiteSpace(stepName);
+
+		await context.StageItems.Where(i => i.RunId == runId && i.Stage == stepName).ExecuteDeleteAsync(cancellationToken).ConfigureAwait(false);
+		await context.StageOffsets.Where(o => o.RunId == runId && o.Consumer == stepName).ExecuteDeleteAsync(cancellationToken).ConfigureAwait(false);
+		await context.Failures.Where(f => f.RunId == runId && f.Stage == stepName).ExecuteDeleteAsync(cancellationToken).ConfigureAwait(false);
 	}
 
 	public Task CommitOffsetAsync(string consumer, int partition, long seq, CancellationToken cancellationToken)

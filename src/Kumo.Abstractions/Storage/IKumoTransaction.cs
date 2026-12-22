@@ -24,6 +24,9 @@ public interface IKumoTransaction : IAsyncDisposable
 
 	Task RecordFailureAsync(NewFailure failure, CancellationToken cancellationToken);
 
+	/// <summary>Deletes the step's journal, offsets and failures, so it starts over.</summary>
+	Task ResetStepAsync(string stepName, CancellationToken cancellationToken);
+
 	Task CommitOffsetAsync(string consumer, int partition, long seq, CancellationToken cancellationToken);
 
 	Task CommitAsync(CancellationToken cancellationToken);
