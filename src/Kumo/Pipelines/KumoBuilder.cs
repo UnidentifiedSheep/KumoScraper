@@ -8,7 +8,7 @@ public sealed class KumoBuilder
 	private readonly List<Type> _types = [];
 	private readonly List<RunOnStartOptions> _starts = [];
 	private readonly Dictionary<string, string> _owners = new(StringComparer.Ordinal);
-	private readonly Dictionary<Type, string> _definitions = [];
+	private readonly Dictionary<Type, List<string>> _definitions = [];
 	private readonly List<(Type Definition, Action<RunOnStartOptions>? Configure)> _typedStarts = [];
 
 	public KumoBuilder AddPipeline(string name, Action<PipelineBuilder> configure)
@@ -18,17 +18,17 @@ public sealed class KumoBuilder
 		where TDefinition : IPipelineDefinition, new()
 		=> AddPipeline(new TDefinition());
 
-	/// <summary>An instance, when the definition takes parameters.</summary>
+	/// <summary>An instance, when the definition takes parameters; one class may define several pipelines under different names.</summary>
 	public KumoBuilder AddPipeline(IPipelineDefinition definition)
 	{
 		ArgumentNullException.ThrowIfNull(definition);
 
 		var type = definition.GetType();
-		if (_definitions.ContainsKey(type))
-			throw new ArgumentException($"Pipeline definition '{type.Name}' is added twice.", nameof(definition));
-
 		Add(definition.StableName, definition.Define, type.Name);
-		_definitions[type] = definition.StableName;
+		if (!_definitions.TryGetValue(type, out var names))
+			_definitions[type] = names = [];
+
+		names.Add(definition.StableName);
 		return this;
 	}
 
@@ -62,18 +62,15 @@ public sealed class KumoBuilder
 
 	internal IReadOnlyList<Type> Types => _types;
 
-	internal IReadOnlyDictionary<Type, string> Definitions => _definitions;
+	internal IReadOnlyDictionary<Type, IReadOnlyList<string>> Definitions
+		=> _definitions.ToDictionary(d => d.Key, d => (IReadOnlyList<string>)d.Value);
 
 	internal IReadOnlyList<RunOnStartOptions> Starts => _starts;
 
 	internal IReadOnlyList<PipelinePlan> Build()
 	{
 		foreach (var (definition, configure) in _typedStarts)
-		{
-			var name = _definitions.GetValueOrDefault(definition)
-				?? throw new ArgumentException($"RunOnStart names definition '{definition.Name}' that is not added.");
-			RunOnStart(name, configure);
-		}
+			RunOnStart(KumoPipelines.SingleName(definition, _definitions.GetValueOrDefault(definition)), configure);
 
 		_typedStarts.Clear();
 

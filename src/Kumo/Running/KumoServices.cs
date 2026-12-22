@@ -39,6 +39,9 @@ public static class KumoServices
 			services.AddHostedService<KumoHostedService>();
 		}
 
+		if (pipelines.Any(p => p.Retention.IsSet))
+			services.AddHostedService<KumoRetentionService>();
+
 		foreach (var pipeline in pipelines)
 		{
 			foreach (var site in pipeline.Sites)

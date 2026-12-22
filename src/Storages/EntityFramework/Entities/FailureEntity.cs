@@ -12,6 +12,7 @@ internal sealed class FailureEntity
 
 		RunId = runId;
 		Kind = failure.Kind;
+		Action = failure.Action;
 		Stage = failure.Stage;
 		Seq = failure.Seq;
 		RequestId = failure.RequestId;
@@ -31,6 +32,8 @@ internal sealed class FailureEntity
 
 	public FailureKind Kind { get; private set; }
 
+	public FailureAction Action { get; private set; }
+
 	public string Stage { get; private set; }
 
 	public long? Seq { get; private set; }
@@ -41,5 +44,5 @@ internal sealed class FailureEntity
 
 	public long At { get; private set; }
 
-	public FailureRecord ToRecord() => new(Id, Kind, Stage, Seq, RequestId, Error, Ticks.ToTime(At));
+	public FailureRecord ToRecord() => new(Id, Kind, Action, Stage, Seq, RequestId, Error, Ticks.ToTime(At));
 }

@@ -17,6 +17,8 @@ public sealed class KumoDbContext(DbContextOptions<KumoDbContext> options) : DbC
 
 	internal DbSet<FailureEntity> Failures => Set<FailureEntity>();
 
+	internal DbSet<RetentionCheckEntity> RetentionChecks => Set<RetentionCheckEntity>();
+
 	protected override void OnModelCreating(ModelBuilder modelBuilder)
 	{
 		modelBuilder.Entity<RunEntity>(run =>
@@ -53,6 +55,8 @@ public sealed class KumoDbContext(DbContextOptions<KumoDbContext> options) : DbC
 			failure.HasOne<RunEntity>().WithMany().HasForeignKey(f => f.RunId).OnDelete(DeleteBehavior.Cascade);
 			failure.HasIndex(f => new { f.RunId, f.Id });
 		});
+
+		modelBuilder.Entity<RetentionCheckEntity>(check => check.HasKey(c => c.Pipeline));
 
 		modelBuilder.Entity<RawBodyEntity>(body =>
 		{

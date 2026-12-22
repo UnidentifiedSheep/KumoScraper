@@ -10,6 +10,7 @@ public sealed record QueuedRequest(
 	RequestStatus Status,
 	int Attempts,
 	int Blocks,
+	int Errors,
 	DateTimeOffset NextAttemptAt,
 	DateTimeOffset? LeasedUntil,
 	EntryRef? Parent,

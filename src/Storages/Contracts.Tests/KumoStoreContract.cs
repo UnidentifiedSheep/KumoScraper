@@ -431,16 +431,18 @@ public abstract class KumoStoreContract : IAsyncLifetime
 		var run = await Store.CreateRunAsync("shop", Token);
 		var other = await Store.CreateRunAsync("shop", Token);
 
-		await Do(run.Id, tx => tx.RecordFailureAsync(new NewFailure(FailureKind.Entry, "parser", "boom", Seq: 7), Token));
-		await Do(run.Id, tx => tx.RecordFailureAsync(new NewFailure(FailureKind.Request, "shop", "down", RequestId: 3), Token));
-		await Do(other.Id, tx => tx.RecordFailureAsync(new NewFailure(FailureKind.Read, "runner", "other"), Token));
+		await Do(run.Id, tx => tx.RecordFailureAsync(new NewFailure(FailureKind.Entry, FailureAction.Skip, "parser", "boom", Seq: 7), Token));
+		await Do(run.Id, tx => tx.RecordFailureAsync(new NewFailure(FailureKind.Request, FailureAction.Stop, "shop", "down", RequestId: 3), Token));
+		await Do(other.Id, tx => tx.RecordFailureAsync(new NewFailure(FailureKind.Read, FailureAction.Skip, "runner", "other"), Token));
 		await using (var tx = await Store.BeginAsync(run.Id, Token))
-			await tx.RecordFailureAsync(new NewFailure(FailureKind.Entry, "parser", "rolled back"), Token);
+			await tx.RecordFailureAsync(new NewFailure(FailureKind.Entry, FailureAction.Skip, "parser", "rolled back"), Token);
 
 		var failures = await Store.ListFailuresAsync(run.Id, 10, Token);
 		Assert.Equal(["boom", "down"], failures.Select(f => f.Error));
-		Assert.Equal((FailureKind.Entry, "parser", 7L, (long?)null), (failures[0].Kind, failures[0].Stage, failures[0].Seq!.Value, failures[0].RequestId));
-		Assert.Equal((FailureKind.Request, (long?)null, 3L), (failures[1].Kind, failures[1].Seq, failures[1].RequestId!.Value));
+		Assert.Equal(
+			(FailureKind.Entry, FailureAction.Skip, "parser", 7L, (long?)null),
+			(failures[0].Kind, failures[0].Action, failures[0].Stage, failures[0].Seq!.Value, failures[0].RequestId));
+		Assert.Equal((FailureKind.Request, FailureAction.Stop, (long?)null, 3L), (failures[1].Kind, failures[1].Action, failures[1].Seq, failures[1].RequestId!.Value));
 		Assert.Equal(Time.GetUtcNow(), failures[0].At);
 		Assert.Single(await Store.ListFailuresAsync(run.Id, 1, Token));
 	}
@@ -451,15 +453,15 @@ public abstract class KumoStoreContract : IAsyncLifetime
 		var run = await Store.CreateRunAsync("shop", Token);
 		await Do(run.Id, async tx =>
 		{
-			await tx.RecordFailureAsync(new NewFailure(FailureKind.Entry, "parser", "a"), Token);
-			await tx.RecordFailureAsync(new NewFailure(FailureKind.Entry, "parser", "b"), Token);
-			await tx.RecordFailureAsync(new NewFailure(FailureKind.Request, "shop", "c"), Token);
+			await tx.RecordFailureAsync(new NewFailure(FailureKind.Entry, FailureAction.Skip, "parser", "a"), Token);
+			await tx.RecordFailureAsync(new NewFailure(FailureKind.Entry, FailureAction.Skip, "parser", "b"), Token);
+			await tx.RecordFailureAsync(new NewFailure(FailureKind.Request, FailureAction.Skip, "shop", "c"), Token);
 		});
 
 		var counts = await Store.CountFailuresAsync(run.Id, Token);
 
 		Assert.Equal(
-			[new FailureCount("parser", FailureKind.Entry, 2), new FailureCount("shop", FailureKind.Request, 1)],
+			[new FailureCount("parser", FailureKind.Entry, FailureAction.Skip, 2), new FailureCount("shop", FailureKind.Request, FailureAction.Skip, 1)],
 			counts.OrderBy(c => c.Stage));
 	}
 
@@ -474,8 +476,8 @@ public abstract class KumoStoreContract : IAsyncLifetime
 			await tx.CommitOffsetAsync("parser", 0, 1, Token);
 			await tx.CommitOffsetAsync("parser", 1, 0, Token);
 			await tx.CommitOffsetAsync("sink", 0, 2, Token);
-			await tx.RecordFailureAsync(new NewFailure(FailureKind.Entry, "parser", "boom"), Token);
-			await tx.RecordFailureAsync(new NewFailure(FailureKind.Entry, "sink", "down"), Token);
+			await tx.RecordFailureAsync(new NewFailure(FailureKind.Entry, FailureAction.Skip, "parser", "boom"), Token);
+			await tx.RecordFailureAsync(new NewFailure(FailureKind.Entry, FailureAction.Skip, "sink", "down"), Token);
 		});
 
 		await Do(run.Id, tx => tx.ResetStepAsync("parser", Token));
@@ -488,10 +490,73 @@ public abstract class KumoStoreContract : IAsyncLifetime
 	}
 
 	[Fact]
+	public async Task Requeue_counts_an_error_not_an_attempt()
+	{
+		var run = await Store.CreateRunAsync("shop", Token);
+		await Enqueue(run.Id, "shop", Get("https://shop.test/1"));
+		var leased = Assert.Single(await Store.LeaseAsync(run.Id, "shop", 1, Lease, Token));
+
+		await Do(run.Id, tx => tx.RequeueAsync(leased.Id, Time.GetUtcNow().AddSeconds(30), "storage blinked", Token));
+
+		var queued = Assert.Single(await Store.ListRequestsAsync(run.Id, "shop", RequestStatus.Pending, 10, Token));
+		Assert.Equal((0, 1, "storage blinked"), (queued.Attempts, queued.Errors, queued.LastError));
+		Assert.Empty(await Store.LeaseAsync(run.Id, "shop", 1, Lease, Token));
+		Time.Advance(TimeSpan.FromSeconds(30));
+		Assert.Equal(1, Assert.Single(await Store.LeaseAsync(run.Id, "shop", 1, Lease, Token)).Errors);
+	}
+
+	[Fact]
+	public async Task Run_status_changes_only_from_the_expected_one()
+	{
+		var run = await Store.CreateRunAsync("shop", Token);
+		await Store.SetRunStatusAsync(run.Id, RunStatus.Completed, Token);
+
+		var stale = false;
+		await Do(run.Id, async tx => stale = await tx.ChangeRunStatusAsync(RunStatus.Cancelled, RunStatus.Running, Token));
+		var changed = false;
+		await Do(run.Id, async tx => changed = await tx.ChangeRunStatusAsync(RunStatus.Completed, RunStatus.Running, Token));
+
+		Assert.False(stale);
+		Assert.True(changed);
+		var now = await Store.GetRunAsync(run.Id, Token);
+		Assert.Equal((RunStatus.Running, (DateTimeOffset?)null), (now!.Status, now.FinishedAt));
+	}
+
+	[Fact]
+	public async Task Retention_check_is_kept_per_pipeline()
+	{
+		Assert.Null(await Store.GetRetentionCheckAsync("shop", Token));
+
+		await Store.SetRetentionCheckAsync("shop", Time.GetUtcNow(), Token);
+		Time.Advance(TimeSpan.FromHours(1));
+		await Store.SetRetentionCheckAsync("shop", Time.GetUtcNow(), Token);
+
+		Assert.Equal(Time.GetUtcNow(), await Store.GetRetentionCheckAsync("shop", Token));
+		Assert.Null(await Store.GetRetentionCheckAsync("other", Token));
+	}
+
+	[Fact]
+	public async Task Deleted_run_takes_all_its_rows_past_one_batch()
+	{
+		var run = await Store.CreateRunAsync("shop", Token);
+		var other = await Store.CreateRunAsync("shop", Token);
+		await Append(run.Id, "pages", [.. Enumerable.Range(0, 2500).Select(i => $"p{i}")]);
+		await Enqueue(run.Id, "shop", [.. Enumerable.Range(0, 1200).Select(i => Get($"https://shop.test/{i}"))]);
+		await Append(other.Id, "pages", "kept");
+
+		await Store.DeleteRunAsync(run.Id, Token);
+
+		Assert.Equal(0, await Store.LastSeqAsync(run.Id, "pages", Token));
+		Assert.Equal(new QueueCounts(0, 0, 0, 0, 0), await Store.CountAsync(run.Id, "shop", Token));
+		Assert.Null(await Store.GetRunAsync(run.Id, Token));
+		Assert.Equal(1, await Store.LastSeqAsync(other.Id, "pages", Token));
+	}
+
+	[Fact]
 	public async Task Deleted_run_takes_its_failures()
 	{
 		var run = await Store.CreateRunAsync("shop", Token);
-		await Do(run.Id, tx => tx.RecordFailureAsync(new NewFailure(FailureKind.Entry, "parser", "boom"), Token));
+		await Do(run.Id, tx => tx.RecordFailureAsync(new NewFailure(FailureKind.Entry, FailureAction.Skip, "parser", "boom"), Token));
 
 		await Store.DeleteRunAsync(run.Id, Token);
 

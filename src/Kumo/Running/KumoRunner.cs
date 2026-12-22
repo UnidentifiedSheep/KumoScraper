@@ -29,6 +29,7 @@ internal sealed partial class KumoRunner(
 	{
 		var definition = pipelines.Get(pipeline);
 		var run = await store.CreateRunAsync(definition.Name, cancellationToken).ConfigureAwait(false);
+		Claim(run.Id);
 		return await ExecuteAsync(definition, run, releaseLeases: false, reprocess: false, cancellationToken).ConfigureAwait(false);
 	}
 
@@ -36,11 +37,21 @@ internal sealed partial class KumoRunner(
 		where TDefinition : IPipelineDefinition
 		=> RunAsync(pipelines.NameOf<TDefinition>(), cancellationToken);
 
-	public Task<RunInfo> ResumeAsync<TDefinition>(CancellationToken cancellationToken = default)
-		where TDefinition : IPipelineDefinition
-		=> ResumeAsync(pipelines.NameOf<TDefinition>(), cancellationToken);
+	public async Task<RunInfo> ResumeAsync(Guid runId, ResumeOptions? options = null, CancellationToken cancellationToken = default)
+	{
+		var run = await store.GetRunAsync(runId, cancellationToken).ConfigureAwait(false)
+			?? throw new ArgumentException($"No run {runId}.", nameof(runId));
+		return await ResumeAsync(run, options ?? new ResumeOptions(), cancellationToken).ConfigureAwait(false);
+	}
 
-	public Task<RunInfo> ResumeAsync<TDefinition>(ResumeOptions options, CancellationToken cancellationToken = default)
+	public async Task<RunInfo> ResumeAsync(string pipeline, ResumeOptions? options = null, CancellationToken cancellationToken = default)
+	{
+		var runs = await store.ListRunsAsync(pipelines.Get(pipeline).Name, cancellationToken).ConfigureAwait(false);
+		var run = runs.Count > 0 ? runs[0] : throw new InvalidOperationException($"Pipeline '{pipeline}' has no runs to resume.");
+		return await ResumeAsync(run, options ?? new ResumeOptions(), cancellationToken).ConfigureAwait(false);
+	}
+
+	public Task<RunInfo> ResumeAsync<TDefinition>(ResumeOptions? options = null, CancellationToken cancellationToken = default)
 		where TDefinition : IPipelineDefinition
 		=> ResumeAsync(pipelines.NameOf<TDefinition>(), options, cancellationToken);
 
@@ -48,37 +59,13 @@ internal sealed partial class KumoRunner(
 		where TDefinition : IPipelineDefinition
 		=> CleanupAsync(pipelines.NameOf<TDefinition>(), cancellationToken);
 
-	public Task<RunInfo> ResumeAsync(Guid runId, CancellationToken cancellationToken = default)
-		=> ResumeAsync(runId, new ResumeOptions(), cancellationToken);
-
-	public async Task<RunInfo> ResumeAsync(Guid runId, ResumeOptions options, CancellationToken cancellationToken = default)
-	{
-		ArgumentNullException.ThrowIfNull(options);
-
-		var run = await store.GetRunAsync(runId, cancellationToken).ConfigureAwait(false)
-			?? throw new ArgumentException($"No run {runId}.", nameof(runId));
-		return await ResumeAsync(run, options, cancellationToken).ConfigureAwait(false);
-	}
-
-	public Task<RunInfo> ResumeAsync(string pipeline, CancellationToken cancellationToken = default)
-		=> ResumeAsync(pipeline, new ResumeOptions(), cancellationToken);
-
-	public async Task<RunInfo> ResumeAsync(string pipeline, ResumeOptions options, CancellationToken cancellationToken = default)
-	{
-		ArgumentNullException.ThrowIfNull(options);
-
-		var runs = await store.ListRunsAsync(pipelines.Get(pipeline).Name, cancellationToken).ConfigureAwait(false);
-		var run = runs.Count > 0 ? runs[0] : throw new InvalidOperationException($"Pipeline '{pipeline}' has no runs to resume.");
-		return await ResumeAsync(run, options, cancellationToken).ConfigureAwait(false);
-	}
-
 	private async Task<RunInfo> ResumeAsync(RunInfo run, ResumeOptions options, CancellationToken cancellationToken)
 	{
 		if (run.Status == RunStatus.Completed)
 			throw new InvalidOperationException($"Run {run.Id} is completed; nothing to resume.");
 
 		var definition = pipelines.Get(run.Pipeline);
-		await store.SetRunStatusAsync(run.Id, RunStatus.Running, cancellationToken).ConfigureAwait(false);
+		await ClaimAsync(run, run.Status, _ => Task.CompletedTask, cancellationToken).ConfigureAwait(false);
 		return await ExecuteAsync(definition, run, options.ReleaseLeases, reprocess: false, cancellationToken).ConfigureAwait(false);
 	}
 
@@ -91,11 +78,9 @@ internal sealed partial class KumoRunner(
 
 		var definition = pipelines.Get(run.Pipeline);
 		var reset = from is null ? [] : Downstream(definition, from);
-		if (_active.ContainsKey(run.Id))
-			throw new InvalidOperationException($"Run {run.Id} is already running in this process.");
-
-		await store.RunAsync(
-				run.Id,
+		await ClaimAsync(
+				run,
+				RunStatus.Completed,
 				async tx =>
 				{
 					foreach (var step in reset)
@@ -103,8 +88,38 @@ internal sealed partial class KumoRunner(
 				},
 				cancellationToken)
 			.ConfigureAwait(false);
-		await store.SetRunStatusAsync(run.Id, RunStatus.Running, cancellationToken).ConfigureAwait(false);
 		return await ExecuteAsync(definition, run, releaseLeases: false, reprocess: true, cancellationToken).ConfigureAwait(false);
+	}
+
+	private void Claim(Guid runId)
+	{
+		if (!_active.TryAdd(runId, 0))
+			throw new InvalidOperationException($"Run {runId} is already running in this process.");
+	}
+
+	/// <summary>Claims the run in this process, then in one transaction moves it from <paramref name="expected"/> to Running with <paramref name="prepare"/>.</summary>
+	private async Task ClaimAsync(RunInfo run, RunStatus expected, Func<IKumoTransaction, Task> prepare, CancellationToken cancellationToken)
+	{
+		Claim(run.Id);
+		try
+		{
+			await store.RunAsync(
+					run.Id,
+					async tx =>
+					{
+						if (!await tx.ChangeRunStatusAsync(expected, RunStatus.Running, cancellationToken).ConfigureAwait(false))
+							throw new InvalidOperationException($"Run {run.Id} is no longer {expected}; it changed meanwhile.");
+
+						await prepare(tx).ConfigureAwait(false);
+					},
+					cancellationToken)
+				.ConfigureAwait(false);
+		}
+		catch
+		{
+			_active.TryRemove(run.Id, out _);
+			throw;
+		}
 	}
 
 	/// <summary>The step and every step that reads, directly or not, what it writes.</summary>
@@ -134,9 +149,6 @@ internal sealed partial class KumoRunner(
 		bool reprocess,
 		CancellationToken cancellationToken)
 	{
-		if (!_active.TryAdd(run.Id, 0))
-			throw new InvalidOperationException($"Run {run.Id} is already running in this process.");
-
 		using var stop = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
 		var loops = new List<Task>();
 		var consumers = new List<JournalConsumer>();
@@ -163,13 +175,13 @@ internal sealed partial class KumoRunner(
 			{
 				var workers = await PrepareOffsetsAsync(run.Id, step, logging, cancellationToken).ConfigureAwait(false);
 				for (var index = 0; index < workers; index++)
-					consumers.Add(ConsumerFactory.Create(services, step, Context(failures, new Partition(index, workers))));
+					consumers.Add(await ConsumerFactory.CreateAsync(services, step, Context(failures, new Partition(index, workers))).ConfigureAwait(false));
 			}
 
 			if (!reprocess)
 			{
 				foreach (var site in definition.Sites)
-					fetchers.Add(SiteFetcherFactory.Create(services, definition.Name, site, failures));
+					fetchers.Add(await SiteFetcherFactory.CreateAsync(services, definition.Name, site, failures).ConfigureAwait(false));
 			}
 
 			var stages = new StageTracker(definition);
@@ -279,7 +291,7 @@ internal sealed partial class KumoRunner(
 		foreach (var step in definition.Steps)
 		{
 			long? output = step is ProcessStep ? await store.LastSeqAsync(runId, step.Name, cancellationToken).ConfigureAwait(false) : null;
-			var skipped = failures.Where(f => f.Stage == step.Name && f.Kind == FailureKind.Entry).Sum(f => f.Count);
+			var skipped = failures.Where(f => f.Stage == step.Name && f.Kind == FailureKind.Entry && f.Action == FailureAction.Skip).Sum(f => f.Count);
 			steps.Add(new StepStats(step.Name, step.Role, output, skipped));
 		}
 

@@ -49,7 +49,7 @@ public sealed class RetryStrategyTests
 
 	private static QueuedRequest Request(int attempts = 1, int blocks = 0)
 		=> new(1, "shop", Kumo.Abstractions.Http.Request.Get<TestPage>("https://shop.test/1"), "fp",
-			RequestStatus.Leased, attempts, blocks, Now, Now.AddMinutes(1), null, null);
+			RequestStatus.Leased, attempts, blocks, 0, Now, Now.AddMinutes(1), null, null);
 
 	private sealed class FixedJitter(SiteOptions site) : ExponentialRetryStrategy(site)
 	{

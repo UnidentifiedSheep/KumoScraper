@@ -17,7 +17,7 @@ public sealed class EfKumoStore(
 	{
 		var run = new RunEntity(pipeline, time.GetUtcNow());
 
-		return UseAsync(async context =>
+		return UseForWriteAsync(async context =>
 		{
 			context.Runs.Add(run);
 			await context.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
@@ -26,13 +26,13 @@ public sealed class EfKumoStore(
 	}
 
 	public Task<RunInfo?> GetRunAsync(Guid runId, CancellationToken cancellationToken)
-		=> UseAsync(async context =>
+		=> UseForReadAsync(async context =>
 			(await context.Runs.AsNoTracking().FirstOrDefaultAsync(r => r.Id == runId, cancellationToken).ConfigureAwait(false))
 				?.ToInfo(),
 			cancellationToken);
 
 	public Task<RunInfo?> FindUnfinishedRunAsync(string pipeline, CancellationToken cancellationToken)
-		=> UseAsync(async context =>
+		=> UseForReadAsync(async context =>
 			(await context.Runs
 				.AsNoTracking()
 				.Where(r => r.Pipeline == pipeline && r.Status == RunStatus.Running)
@@ -43,7 +43,7 @@ public sealed class EfKumoStore(
 			cancellationToken);
 
 	public Task<IReadOnlyList<RunInfo>> ListRunsAsync(string pipeline, CancellationToken cancellationToken)
-		=> UseAsync<IReadOnlyList<RunInfo>>(async context =>
+		=> UseForReadAsync<IReadOnlyList<RunInfo>>(async context =>
 			[
 				.. (await context.Runs
 					.AsNoTracking()
@@ -73,13 +73,22 @@ public sealed class EfKumoStore(
 			runs => runs.ExecuteUpdateAsync(s => s.SetProperty(r => r.Pinned, pinned), cancellationToken),
 			cancellationToken);
 
-	public Task DeleteRunAsync(Guid runId, CancellationToken cancellationToken)
-		=> UseAsync(async context =>
+	/// <summary>In batches, each in its own turn at the writer, so a big run does not stall the runs that write meanwhile.</summary>
+	public async Task DeleteRunAsync(Guid runId, CancellationToken cancellationToken)
+	{
+		await DeleteInBatchesAsync(c => c.RawBodies.Where(b => b.RunId == runId), cancellationToken).ConfigureAwait(false);
+		await DeleteInBatchesAsync(c => c.StageItems.Where(i => i.RunId == runId), cancellationToken).ConfigureAwait(false);
+		await DeleteInBatchesAsync(c => c.Requests.Where(r => r.RunId == runId), cancellationToken).ConfigureAwait(false);
+		await DeleteInBatchesAsync(c => c.Failures.Where(f => f.RunId == runId), cancellationToken).ConfigureAwait(false);
+
+		// What is left is small: offsets, and the run itself.
+		await UseForWriteAsync(async context =>
 		{
 			await context.Runs.Where(r => r.Id == runId).ExecuteDeleteAsync(cancellationToken).ConfigureAwait(false);
 			await dialect.AfterDeleteAsync(context, cancellationToken).ConfigureAwait(false);
 			return 0;
-		}, cancellationToken);
+		}, cancellationToken).ConfigureAwait(false);
+	}
 
 	public Task<IReadOnlyList<QueuedRequest>> LeaseAsync(
 		Guid runId,
@@ -92,7 +101,7 @@ public sealed class EfKumoStore(
 
 		var now = time.GetUtcNow().UtcTicks;
 
-		return UseAsync<IReadOnlyList<QueuedRequest>>(async context =>
+		return UseForWriteAsync<IReadOnlyList<QueuedRequest>>(async context =>
 			[
 				.. (await Queue.LeaseAsync(context, runId, site, max, now, now + leaseFor.Ticks, cancellationToken).ConfigureAwait(false))
 					.Select(r => r.ToQueued(_requests)),
@@ -101,7 +110,7 @@ public sealed class EfKumoStore(
 	}
 
 	public Task<QueueCounts> CountAsync(Guid runId, string site, CancellationToken cancellationToken)
-		=> UseAsync(async context =>
+		=> UseForReadAsync(async context =>
 		{
 			var counts = await context.Requests
 				.Where(r => r.RunId == runId && r.Site == site)
@@ -129,7 +138,7 @@ public sealed class EfKumoStore(
 	{
 		ArgumentOutOfRangeException.ThrowIfNegativeOrZero(limit);
 
-		return UseAsync<IReadOnlyList<QueuedRequest>>(async context =>
+		return UseForReadAsync<IReadOnlyList<QueuedRequest>>(async context =>
 			[
 				.. (await context.Requests
 					.AsNoTracking()
@@ -153,7 +162,7 @@ public sealed class EfKumoStore(
 	{
 		ArgumentOutOfRangeException.ThrowIfNegativeOrZero(limit);
 
-		return UseAsync<IReadOnlyList<JournalEntry>>(async context =>
+		return UseForReadAsync<IReadOnlyList<JournalEntry>>(async context =>
 			[
 				.. (await context.StageItems
 					.AsNoTracking()
@@ -169,14 +178,14 @@ public sealed class EfKumoStore(
 	}
 
 	public Task<long> LastSeqAsync(Guid runId, string stage, CancellationToken cancellationToken)
-		=> UseAsync(async context => await context.StageItems
+		=> UseForReadAsync(async context => await context.StageItems
 			.Where(i => i.RunId == runId && i.Stage == stage)
 			.MaxAsync(i => (long?)i.Seq, cancellationToken)
 			.ConfigureAwait(false) ?? 0,
 			cancellationToken);
 
 	public Task<long> GetOffsetAsync(Guid runId, string consumer, int partition, CancellationToken cancellationToken)
-		=> UseAsync(async context => await context.StageOffsets
+		=> UseForReadAsync(async context => await context.StageOffsets
 			.Where(o => o.RunId == runId && o.Consumer == consumer && o.Partition == partition)
 			.Select(o => (long?)o.LastSeq)
 			.FirstOrDefaultAsync(cancellationToken)
@@ -184,7 +193,7 @@ public sealed class EfKumoStore(
 			cancellationToken);
 
 	public Task<IReadOnlyDictionary<int, long>> GetOffsetsAsync(Guid runId, string consumer, CancellationToken cancellationToken)
-		=> UseAsync<IReadOnlyDictionary<int, long>>(async context =>
+		=> UseForReadAsync<IReadOnlyDictionary<int, long>>(async context =>
 			await context.StageOffsets
 				.AsNoTracking()
 				.Where(o => o.RunId == runId && o.Consumer == consumer)
@@ -193,21 +202,21 @@ public sealed class EfKumoStore(
 			cancellationToken);
 
 	public Task<IReadOnlyList<FailureCount>> CountFailuresAsync(Guid runId, CancellationToken cancellationToken)
-		=> UseAsync<IReadOnlyList<FailureCount>>(async context =>
+		=> UseForReadAsync<IReadOnlyList<FailureCount>>(async context =>
 			[
 				.. (await context.Failures
 					.AsNoTracking()
 					.Where(f => f.RunId == runId)
-					.GroupBy(f => new { f.Stage, f.Kind })
-					.Select(g => new { g.Key.Stage, g.Key.Kind, Count = g.Count() })
+					.GroupBy(f => new { f.Stage, f.Kind, f.Action })
+					.Select(g => new { g.Key.Stage, g.Key.Kind, g.Key.Action, Count = g.Count() })
 					.ToListAsync(cancellationToken)
 					.ConfigureAwait(false))
-					.Select(g => new FailureCount(g.Stage, g.Kind, g.Count)),
+					.Select(g => new FailureCount(g.Stage, g.Kind, g.Action, g.Count)),
 			],
 			cancellationToken);
 
 	public Task<IReadOnlyList<FailureRecord>> ListFailuresAsync(Guid runId, int limit, CancellationToken cancellationToken)
-		=> UseAsync<IReadOnlyList<FailureRecord>>(async context =>
+		=> UseForReadAsync<IReadOnlyList<FailureRecord>>(async context =>
 			[
 				.. (await context.Failures
 					.AsNoTracking()
@@ -220,9 +229,31 @@ public sealed class EfKumoStore(
 			],
 			cancellationToken);
 
+	public Task<DateTimeOffset?> GetRetentionCheckAsync(string pipeline, CancellationToken cancellationToken)
+		=> UseForReadAsync(async context => Ticks.ToTime(
+				await context.RetentionChecks
+					.Where(c => c.Pipeline == pipeline)
+					.Select(c => (long?)c.CheckedAt)
+					.FirstOrDefaultAsync(cancellationToken)
+					.ConfigureAwait(false)),
+			cancellationToken);
+
+	public Task SetRetentionCheckAsync(string pipeline, DateTimeOffset checkedAt, CancellationToken cancellationToken)
+	{
+		var check = new RetentionCheckEntity(pipeline, checkedAt);
+		return UseForWriteAsync(
+			context => context.Database.ExecuteSqlAsync(
+				$"""
+				INSERT INTO "RetentionChecks" ("Pipeline", "CheckedAt") VALUES ({check.Pipeline}, {check.CheckedAt})
+				ON CONFLICT ("Pipeline") DO UPDATE SET "CheckedAt" = excluded."CheckedAt"
+				""",
+				cancellationToken),
+			cancellationToken);
+	}
+
 	public async Task<IKumoTransaction> BeginAsync(Guid runId, CancellationToken cancellationToken)
 	{
-		var access = await dialect.AcquireAsync(cancellationToken).ConfigureAwait(false);
+		var access = await dialect.AcquireWriteAsync(cancellationToken).ConfigureAwait(false);
 		KumoDbContext? context = null;
 		try
 		{
@@ -245,20 +276,41 @@ public sealed class EfKumoStore(
 		Func<IQueryable<RunEntity>, Task<int>> update,
 		CancellationToken cancellationToken)
 	{
-		var updated = await UseAsync(context => update(context.Runs.Where(r => r.Id == runId)), cancellationToken)
+		var updated = await UseForWriteAsync(context => update(context.Runs.Where(r => r.Id == runId)), cancellationToken)
 			.ConfigureAwait(false);
 
 		if (updated == 0)
 			throw new InvalidOperationException($"Run '{runId}' does not exist.");
 	}
 
+	private async Task DeleteInBatchesAsync<TEntity>(Func<KumoDbContext, IQueryable<TEntity>> rows, CancellationToken cancellationToken)
+	{
+		const int Batch = 1000;
+		int deleted;
+		do
+		{
+			deleted = await UseForWriteAsync(context => rows(context).Take(Batch).ExecuteDeleteAsync(cancellationToken), cancellationToken)
+				.ConfigureAwait(false);
+		}
+		while (deleted == Batch);
+	}
+
+	private async Task<T> UseForReadAsync<T>(Func<KumoDbContext, Task<T>> action, CancellationToken cancellationToken)
+	{
+		using (await dialect.AcquireReadAsync(cancellationToken).ConfigureAwait(false))
+			return await UseAsync(action, cancellationToken).ConfigureAwait(false);
+	}
+
+	private async Task<T> UseForWriteAsync<T>(Func<KumoDbContext, Task<T>> action, CancellationToken cancellationToken)
+	{
+		using (await dialect.AcquireWriteAsync(cancellationToken).ConfigureAwait(false))
+			return await UseAsync(action, cancellationToken).ConfigureAwait(false);
+	}
+
 	private async Task<T> UseAsync<T>(Func<KumoDbContext, Task<T>> action, CancellationToken cancellationToken)
 	{
-		using (await dialect.AcquireAsync(cancellationToken).ConfigureAwait(false))
-		{
-			var context = await contexts.CreateDbContextAsync(cancellationToken).ConfigureAwait(false);
-			await using (context.ConfigureAwait(false))
-				return await action(context).ConfigureAwait(false);
-		}
+		var context = await contexts.CreateDbContextAsync(cancellationToken).ConfigureAwait(false);
+		await using (context.ConfigureAwait(false))
+			return await action(context).ConfigureAwait(false);
 	}
 }

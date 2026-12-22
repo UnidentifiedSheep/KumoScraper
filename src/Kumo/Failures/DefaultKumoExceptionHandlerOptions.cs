@@ -7,10 +7,13 @@ public sealed class DefaultKumoExceptionHandlerOptions
 	/// <summary>Doubles with each retry.</summary>
 	public TimeSpan SinkFirstDelay { get; set; } = TimeSpan.FromSeconds(1);
 
-	public TimeSpan RequestRetryDelay { get; set; } = TimeSpan.FromSeconds(30);
+	/// <summary>Errors outside HTTP (storage, a handler) a request may have before it fails; HTTP attempts do not count.</summary>
+	public int RequestRetries { get; set; } = 4;
 
-	/// <summary>Attempts after which a failing request is skipped (failed).</summary>
-	public int RequestAttempts { get; set; } = 3;
+	/// <summary>Doubles with each retry up to <see cref="RequestMaxDelay"/>.</summary>
+	public TimeSpan RequestFirstDelay { get; set; } = TimeSpan.FromSeconds(30);
+
+	public TimeSpan RequestMaxDelay { get; set; } = TimeSpan.FromMinutes(10);
 
 	public int ReadRetries { get; set; } = 10;
 

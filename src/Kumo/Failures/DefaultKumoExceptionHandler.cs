@@ -25,8 +25,8 @@ public sealed class DefaultKumoExceptionHandler(DefaultKumoExceptionHandlerOptio
 				? FailureDecision.Retry(Backoff(_options.SinkFirstDelay, failure.Attempt, TimeSpan.MaxValue))
 				: FailureDecision.Stop,
 			FailureKind.Entry => FailureDecision.Skip,
-			FailureKind.Request => failure.Attempt < _options.RequestAttempts
-				? FailureDecision.Retry(_options.RequestRetryDelay)
+			FailureKind.Request => failure.Attempt <= _options.RequestRetries
+				? FailureDecision.Retry(Backoff(_options.RequestFirstDelay, failure.Attempt, _options.RequestMaxDelay))
 				: FailureDecision.Skip,
 			_ => failure.Attempt <= _options.ReadRetries
 				? FailureDecision.Retry(Backoff(_options.ReadFirstDelay, failure.Attempt, _options.ReadMaxDelay))

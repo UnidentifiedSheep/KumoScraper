@@ -2,4 +2,5 @@ using Kumo.Abstractions.Failures;
 
 namespace Kumo.Abstractions.Storage;
 
-public sealed record NewFailure(FailureKind Kind, string Stage, string Error, long? Seq = null, long? RequestId = null);
+/// <param name="Action">Skip (the entry was passed over, the request failed) or Stop (the run stopped here).</param>
+public sealed record NewFailure(FailureKind Kind, FailureAction Action, string Stage, string Error, long? Seq = null, long? RequestId = null);

@@ -67,6 +67,11 @@ internal sealed class EfKumoTransaction(
 			await Queue.BlockAsync(context, runId, requestId, at.UtcTicks, reason, cancellationToken).ConfigureAwait(false),
 			requestId);
 
+	public async Task RequeueAsync(long requestId, DateTimeOffset at, string reason, CancellationToken cancellationToken)
+		=> EnsureUpdated(
+			await Queue.RequeueAsync(context, runId, requestId, at.UtcTicks, reason, cancellationToken).ConfigureAwait(false),
+			requestId);
+
 	public Task RejectAsync(long requestId, string reason, CancellationToken cancellationToken)
 		=> FinishAsync(requestId, RequestStatus.Rejected, reason, cancellationToken);
 
@@ -77,6 +82,16 @@ internal sealed class EfKumoTransaction(
 	{
 		context.Failures.Add(new FailureEntity(runId, failure, time.GetUtcNow()));
 		await context.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
+	}
+
+	public async Task<bool> ChangeRunStatusAsync(RunStatus expected, RunStatus status, CancellationToken cancellationToken)
+	{
+		var finishedAt = RunEntity.FinishedAtFor(status, time.GetUtcNow());
+		var changed = await context.Runs
+			.Where(r => r.Id == runId && r.Status == expected)
+			.ExecuteUpdateAsync(s => s.SetProperty(r => r.Status, status).SetProperty(r => r.FinishedAt, finishedAt), cancellationToken)
+			.ConfigureAwait(false);
+		return changed > 0;
 	}
 
 	public async Task ResetStepAsync(string stepName, CancellationToken cancellationToken)

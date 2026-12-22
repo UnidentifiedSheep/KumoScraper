@@ -12,6 +12,18 @@ namespace Kumo.Storage.Sqlite.Migrations
         protected override void Up(MigrationBuilder migrationBuilder)
         {
             migrationBuilder.CreateTable(
+                name: "RetentionChecks",
+                columns: table => new
+                {
+                    Pipeline = table.Column<string>(type: "TEXT", nullable: false),
+                    CheckedAt = table.Column<long>(type: "INTEGER", nullable: false)
+                },
+                constraints: table =>
+                {
+                    table.PrimaryKey("PK_RetentionChecks", x => x.Pipeline);
+                });
+
+            migrationBuilder.CreateTable(
                 name: "Runs",
                 columns: table => new
                 {
@@ -35,6 +47,7 @@ namespace Kumo.Storage.Sqlite.Migrations
                         .Annotation("Sqlite:Autoincrement", true),
                     RunId = table.Column<Guid>(type: "TEXT", nullable: false),
                     Kind = table.Column<int>(type: "INTEGER", nullable: false),
+                    Action = table.Column<int>(type: "INTEGER", nullable: false),
                     Stage = table.Column<string>(type: "TEXT", nullable: false),
                     Seq = table.Column<long>(type: "INTEGER", nullable: true),
                     RequestId = table.Column<long>(type: "INTEGER", nullable: true),
@@ -85,6 +98,7 @@ namespace Kumo.Storage.Sqlite.Migrations
                     Status = table.Column<int>(type: "INTEGER", nullable: false),
                     Attempts = table.Column<int>(type: "INTEGER", nullable: false),
                     Blocks = table.Column<int>(type: "INTEGER", nullable: false),
+                    Errors = table.Column<int>(type: "INTEGER", nullable: false),
                     NextAttemptAt = table.Column<long>(type: "INTEGER", nullable: false),
                     LeasedUntil = table.Column<long>(type: "INTEGER", nullable: true),
                     ParentStage = table.Column<string>(type: "TEXT", nullable: true),
@@ -184,6 +198,9 @@ namespace Kumo.Storage.Sqlite.Migrations
 
             migrationBuilder.DropTable(
                 name: "Requests");
+
+            migrationBuilder.DropTable(
+                name: "RetentionChecks");
 
             migrationBuilder.DropTable(
                 name: "StageItems");

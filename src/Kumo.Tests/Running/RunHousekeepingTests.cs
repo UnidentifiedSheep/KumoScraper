@@ -124,7 +124,7 @@ public sealed class RunHousekeepingTests
 			await transaction.CommitAsync(Token);
 		}
 
-		await Assert.ThrowsAsync<JournalFormatException>(() => provider.GetRequiredService<IKumoRunner>().ResumeAsync(run.Id, Token));
+		await Assert.ThrowsAsync<JournalFormatException>(() => provider.GetRequiredService<IKumoRunner>().ResumeAsync(run.Id, cancellationToken: Token));
 
 		Assert.Equal(RunStatus.Failed, (await store.GetRunAsync(run.Id, Token))!.Status);
 		Assert.Equal(0, (await store.GetOffsetsAsync(run.Id, nameof(TitleSink), Token))[0]);

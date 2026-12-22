@@ -57,5 +57,10 @@ public interface IKumoStore
 	/// <summary>By partition; empty when the consumer has none yet.</summary>
 	Task<IReadOnlyDictionary<int, long>> GetOffsetsAsync(Guid runId, string consumer, CancellationToken cancellationToken);
 
+	/// <summary><c>null</c> when the retention of the pipeline never ran.</summary>
+	Task<DateTimeOffset?> GetRetentionCheckAsync(string pipeline, CancellationToken cancellationToken);
+
+	Task SetRetentionCheckAsync(string pipeline, DateTimeOffset checkedAt, CancellationToken cancellationToken);
+
 	Task<IKumoTransaction> BeginAsync(Guid runId, CancellationToken cancellationToken);
 }

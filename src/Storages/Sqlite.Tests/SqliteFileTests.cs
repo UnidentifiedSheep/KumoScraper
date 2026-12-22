@@ -13,6 +13,20 @@ public sealed class SqliteFileTests : IDisposable
 	private static CancellationToken Token => TestContext.Current.CancellationToken;
 
 	[Fact]
+	public async Task Reads_do_not_wait_for_an_open_transaction()
+	{
+		await using var services = await SqliteServices.CreateAsync(TypeRegistry.Create([typeof(TestPage)]), path: _path);
+		var store = services.GetRequiredService<IKumoStore>();
+		var run = await store.CreateRunAsync("shop", Token);
+
+		await using var open = await store.BeginAsync(run.Id, Token);
+		await open.EnqueueAsync("shop", [new NewRequest(Request.Get<TestPage>("https://shop.test/p/1"))], Token);
+
+		Assert.Equal(run.Id, (await store.GetRunAsync(run.Id, Token).WaitAsync(TimeSpan.FromSeconds(5), Token))!.Id);
+		Assert.Equal(0, (await store.CountAsync(run.Id, "shop", Token).WaitAsync(TimeSpan.FromSeconds(5), Token)).Pending);
+	}
+
+	[Fact]
 	public async Task Data_survives_reopening_the_file()
 	{
 		var types = TypeRegistry.Create([typeof(TestPage)]);

@@ -26,7 +26,7 @@ public static class KumoStorageServices
 		var contexts = services.GetRequiredService<IDbContextFactory<KumoDbContext>>();
 		var dialect = services.GetRequiredService<IKumoStorageDialect>();
 
-		using (await dialect.AcquireAsync(cancellationToken).ConfigureAwait(false))
+		using (await dialect.AcquireWriteAsync(cancellationToken).ConfigureAwait(false))
 		{
 			var context = await contexts.CreateDbContextAsync(cancellationToken).ConfigureAwait(false);
 			await using (context.ConfigureAwait(false))

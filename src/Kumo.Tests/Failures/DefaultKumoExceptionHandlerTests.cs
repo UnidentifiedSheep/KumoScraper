@@ -10,8 +10,9 @@ public sealed class DefaultKumoExceptionHandlerTests
 	{
 		SinkRetries = 3,
 		SinkFirstDelay = TimeSpan.FromSeconds(1),
-		RequestRetryDelay = TimeSpan.FromSeconds(30),
-		RequestAttempts = 3,
+		RequestFirstDelay = TimeSpan.FromSeconds(30),
+		RequestMaxDelay = TimeSpan.FromMinutes(1),
+		RequestRetries = 2,
 		ReadRetries = 10,
 		ReadFirstDelay = TimeSpan.FromSeconds(1),
 		ReadMaxDelay = TimeSpan.FromSeconds(5),
@@ -36,9 +37,10 @@ public sealed class DefaultKumoExceptionHandlerTests
 		=> Assert.Equal(FailureDecision.Stop, await DecideAsync(FailureKind.Entry, StageRole.Sink, 4));
 
 	[Fact]
-	public async Task Request_is_retried_until_its_attempts_are_used_up()
+	public async Task Request_errors_are_retried_with_capped_doubling_delays_then_skipped()
 	{
-		Assert.Equal(FailureDecision.Retry(TimeSpan.FromSeconds(30)), await DecideAsync(FailureKind.Request, StageRole.Site, 2));
+		Assert.Equal(FailureDecision.Retry(TimeSpan.FromSeconds(30)), await DecideAsync(FailureKind.Request, StageRole.Site, 1));
+		Assert.Equal(FailureDecision.Retry(TimeSpan.FromMinutes(1)), await DecideAsync(FailureKind.Request, StageRole.Site, 2));
 		Assert.Equal(FailureDecision.Skip, await DecideAsync(FailureKind.Request, StageRole.Site, 3));
 	}
 

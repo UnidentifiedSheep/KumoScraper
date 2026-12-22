@@ -11,7 +11,7 @@ using Microsoft.EntityFrameworkCore.Storage.ValueConversion;
 namespace Kumo.Storage.Sqlite.Migrations
 {
     [DbContext(typeof(KumoDbContext))]
-    [Migration("20261222210231_Initial")]
+    [Migration("20261222222122_Initial")]
     partial class Initial
     {
         /// <inheritdoc />
@@ -24,6 +24,9 @@ namespace Kumo.Storage.Sqlite.Migrations
                 {
                     b.Property<long>("Id")
                         .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("Action")
                         .HasColumnType("INTEGER");
 
                     b.Property<long>("At")
@@ -87,6 +90,9 @@ namespace Kumo.Storage.Sqlite.Migrations
                     b.Property<int>("Blocks")
                         .HasColumnType("INTEGER");
 
+                    b.Property<int>("Errors")
+                        .HasColumnType("INTEGER");
+
                     b.Property<string>("Fingerprint")
                         .IsRequired()
                         .HasColumnType("TEXT");
@@ -132,6 +138,19 @@ namespace Kumo.Storage.Sqlite.Migrations
                         .IsDescending(false, false, false, true, false);
 
                     b.ToTable("Requests");
+                });
+
+            modelBuilder.Entity("Kumo.Storage.EntityFramework.Entities.RetentionCheckEntity", b =>
+                {
+                    b.Property<string>("Pipeline")
+                        .HasColumnType("TEXT");
+
+                    b.Property<long>("CheckedAt")
+                        .HasColumnType("INTEGER");
+
+                    b.HasKey("Pipeline");
+
+                    b.ToTable("RetentionChecks");
                 });
 
             modelBuilder.Entity("Kumo.Storage.EntityFramework.Entities.RunEntity", b =>

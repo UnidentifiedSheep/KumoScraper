@@ -18,11 +18,17 @@ public interface IKumoTransaction : IAsyncDisposable
 	/// <summary>Like a retry, but counted as a block, not an attempt.</summary>
 	Task BlockAsync(long requestId, DateTimeOffset at, string reason, CancellationToken cancellationToken);
 
+	/// <summary>After an error outside HTTP: back to the queue at <paramref name="at"/>, counted in Errors, not Attempts.</summary>
+	Task RequeueAsync(long requestId, DateTimeOffset at, string reason, CancellationToken cancellationToken);
+
 	Task RejectAsync(long requestId, string reason, CancellationToken cancellationToken);
 
 	Task FailAsync(long requestId, string reason, CancellationToken cancellationToken);
 
 	Task RecordFailureAsync(NewFailure failure, CancellationToken cancellationToken);
+
+	/// <summary>Only if the run is still in <paramref name="expected"/>; false otherwise, so a status checked earlier cannot go stale.</summary>
+	Task<bool> ChangeRunStatusAsync(RunStatus expected, RunStatus status, CancellationToken cancellationToken);
 
 	/// <summary>Deletes the step's journal, offsets and failures, so it starts over.</summary>
 	Task ResetStepAsync(string stepName, CancellationToken cancellationToken);

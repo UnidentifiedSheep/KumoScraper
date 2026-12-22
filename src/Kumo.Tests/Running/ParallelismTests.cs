@@ -107,7 +107,7 @@ public sealed class ParallelismTests
 			await transaction.CommitAsync(Token);
 		}
 
-		var run = await provider.GetRequiredService<IKumoRunner>().ResumeAsync(started.Id, Token);
+		var run = await provider.GetRequiredService<IKumoRunner>().ResumeAsync(started.Id, cancellationToken: Token);
 
 		Assert.Equal(RunStatus.Completed, run.Status);
 		Assert.Equal(9, sink.Items.Distinct().Count());

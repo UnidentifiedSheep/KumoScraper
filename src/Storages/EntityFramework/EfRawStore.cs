@@ -10,7 +10,7 @@ public sealed class EfRawStore(IDbContextFactory<KumoDbContext> contexts, IKumoS
 	{
 		var entity = new RawBodyEntity(runId, body.Span);
 
-		using (await dialect.AcquireAsync(cancellationToken).ConfigureAwait(false))
+		using (await dialect.AcquireWriteAsync(cancellationToken).ConfigureAwait(false))
 		{
 			var context = await contexts.CreateDbContextAsync(cancellationToken).ConfigureAwait(false);
 			await using (context.ConfigureAwait(false))
@@ -28,7 +28,7 @@ public sealed class EfRawStore(IDbContextFactory<KumoDbContext> contexts, IKumoS
 		ArgumentNullException.ThrowIfNull(key);
 
 		RawBodyEntity? entity;
-		using (await dialect.AcquireAsync(cancellationToken).ConfigureAwait(false))
+		using (await dialect.AcquireReadAsync(cancellationToken).ConfigureAwait(false))
 		{
 			var context = await contexts.CreateDbContextAsync(cancellationToken).ConfigureAwait(false);
 			await using (context.ConfigureAwait(false))
@@ -40,7 +40,7 @@ public sealed class EfRawStore(IDbContextFactory<KumoDbContext> contexts, IKumoS
 
 	public async Task DeleteRunAsync(Guid runId, CancellationToken cancellationToken)
 	{
-		using (await dialect.AcquireAsync(cancellationToken).ConfigureAwait(false))
+		using (await dialect.AcquireWriteAsync(cancellationToken).ConfigureAwait(false))
 		{
 			var context = await contexts.CreateDbContextAsync(cancellationToken).ConfigureAwait(false);
 			await using (context.ConfigureAwait(false))

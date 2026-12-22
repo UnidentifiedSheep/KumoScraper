@@ -60,7 +60,7 @@ internal sealed partial class FailurePolicy(IKumoExceptionHandler handler, IKumo
 	{
 		try
 		{
-			var record = new NewFailure(failure.Kind, failure.Stage, Describe(failure.Exception), failure.Entry?.Seq, failure.Request?.Id);
+			var record = new NewFailure(failure.Kind, FailureAction.Stop, failure.Stage, Describe(failure.Exception), failure.Entry?.Seq, failure.Request?.Id);
 			await store.RunAsync(failure.RunId, tx => tx.RecordFailureAsync(record, CancellationToken.None), CancellationToken.None)
 				.ConfigureAwait(false);
 		}

@@ -13,9 +13,9 @@ internal static class Queue
 	public static Task EnqueueAsync(KumoDbContext context, RequestEntity request, CancellationToken cancellationToken)
 		=> context.Database.ExecuteSqlAsync(
 			$"""
-			INSERT INTO "Requests" ("RunId", "Site", "Request", "Fingerprint", "Priority", "Status", "Attempts", "Blocks", "NextAttemptAt", "ParentStage", "ParentSeq")
+			INSERT INTO "Requests" ("RunId", "Site", "Request", "Fingerprint", "Priority", "Status", "Attempts", "Blocks", "Errors", "NextAttemptAt", "ParentStage", "ParentSeq")
 			VALUES ({request.RunId}, {request.Site}, {request.Request}, {request.Fingerprint}, {request.Priority}, {(int)request.Status},
-				{request.Attempts}, {request.Blocks}, {request.NextAttemptAt}, {request.ParentStage}, {request.ParentSeq})
+				{request.Attempts}, {request.Blocks}, {request.Errors}, {request.NextAttemptAt}, {request.ParentStage}, {request.ParentSeq})
 			ON CONFLICT ("RunId", "Site", "Fingerprint") DO NOTHING
 			""",
 			cancellationToken);
@@ -123,6 +123,23 @@ internal static class Queue
 				.SetProperty(r => r.LastError, reason)
 				.SetProperty(r => r.Attempts, r => r.Attempts > 0 ? r.Attempts - 1 : 0)
 				.SetProperty(r => r.Blocks, r => r.Blocks + 1),
+			cancellationToken);
+
+	public static Task<int> RequeueAsync(
+		KumoDbContext context,
+		Guid runId,
+		long requestId,
+		long at,
+		string reason,
+		CancellationToken cancellationToken)
+		=> Active(context, runId, requestId).ExecuteUpdateAsync(
+			s => s
+				.SetProperty(r => r.Status, RequestStatus.Pending)
+				.SetProperty(r => r.NextAttemptAt, at)
+				.SetProperty(r => r.LeasedUntil, (long?)null)
+				.SetProperty(r => r.LastError, reason)
+				.SetProperty(r => r.Attempts, r => r.Attempts > 0 ? r.Attempts - 1 : 0)
+				.SetProperty(r => r.Errors, r => r.Errors + 1),
 			cancellationToken);
 
 	private static IQueryable<RequestEntity> Active(KumoDbContext context, Guid runId, long requestId)

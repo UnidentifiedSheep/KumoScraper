@@ -144,13 +144,14 @@ internal sealed partial class SiteFetcher : IAsyncDisposable
 	// On stop the lease stays ours and is released when the runner stops the fetcher.
 	private async Task HandleFailedAttemptAsync(Guid runId, QueuedRequest request, Exception exception)
 	{
+		// Errors are counted apart from HTTP attempts: a storage blink is not the site's fault.
 		var decision = await _failures.DecideAsync(
 				FailureKind.Request,
 				StageRole.Site,
 				_site.Name,
 				runId,
 				exception,
-				Math.Max(request.Attempts, 1),
+				request.Errors + 1,
 				request: request)
 			.ConfigureAwait(false);
 		if (decision.Action == FailureAction.Stop)
@@ -166,12 +167,12 @@ internal sealed partial class SiteFetcher : IAsyncDisposable
 					{
 						if (decision.Action == FailureAction.Retry)
 						{
-							await tx.RetryAsync(request.Id, _time.GetUtcNow() + decision.Delay, reason, CancellationToken.None).ConfigureAwait(false);
+							await tx.RequeueAsync(request.Id, _time.GetUtcNow() + decision.Delay, reason, CancellationToken.None).ConfigureAwait(false);
 							return;
 						}
 
 						await tx.FailAsync(request.Id, reason, CancellationToken.None).ConfigureAwait(false);
-						await tx.RecordFailureAsync(new NewFailure(FailureKind.Request, _site.Name, reason, RequestId: request.Id), CancellationToken.None)
+						await tx.RecordFailureAsync(new NewFailure(FailureKind.Request, FailureAction.Skip, _site.Name, reason, RequestId: request.Id), CancellationToken.None)
 							.ConfigureAwait(false);
 					},
 					CancellationToken.None)

@@ -12,11 +12,12 @@ internal sealed class SinkConsumer<T>(SinkStep step, ISink<T> sink, ConsumerCont
 		var item = await LoadAsync<T>(runId, entry, cancellationToken).ConfigureAwait(false);
 		await sink.WriteAsync(item, cancellationToken).ConfigureAwait(false);
 
-		var transaction = await Context.Store.BeginAsync(runId, cancellationToken).ConfigureAwait(false);
+		// Once written, a stop must not cancel the commit: the item would only be written again.
+		var transaction = await Context.Store.BeginAsync(runId, CancellationToken.None).ConfigureAwait(false);
 		await using (transaction.ConfigureAwait(false))
 		{
-			await CommitOffsetAsync(transaction, entry, cancellationToken).ConfigureAwait(false);
-			await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
+			await CommitOffsetAsync(transaction, entry, CancellationToken.None).ConfigureAwait(false);
+			await transaction.CommitAsync(CancellationToken.None).ConfigureAwait(false);
 		}
 	}
 }

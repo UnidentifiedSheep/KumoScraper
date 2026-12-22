@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Reflection;
 using Kumo.Abstractions.Processing;
 using Kumo.Abstractions.Storage;
 using Kumo.Fetching;
@@ -105,6 +106,26 @@ public sealed class ReprocessTests : IDisposable
 		Assert.Equal(RunStatus.Completed, (await runner.ReprocessAsync(run.Id, nameof(TitleSink), Token)).Status);
 	}
 
+	[Fact]
+	public async Task Run_that_changed_since_it_was_read_is_neither_reset_nor_taken()
+	{
+		var http = Pages();
+		await using var provider = await BuildAsync(
+			p => Titles(p, http).SaveTo(new TitleSink()),
+			services => services.AddSingleton(s => StaleRunStore.Create(ActivatorUtilities.CreateInstance<EfKumoStore>(s))));
+		var runner = provider.GetRequiredService<IKumoRunner>();
+		var store = provider.GetRequiredService<IKumoStore>();
+		var run = await runner.RunAsync("test", Token);
+		await store.SetRunStatusAsync(run.Id, RunStatus.Cancelled, Token);
+
+		var error = await Assert.ThrowsAsync<InvalidOperationException>(() => runner.ReprocessAsync(run.Id, Processor, Token));
+
+		Assert.Contains("changed meanwhile", error.Message, StringComparison.Ordinal);
+		Assert.Equal(1, await store.LastSeqAsync(run.Id, Processor, Token));
+		Assert.Equal(RunStatus.Cancelled, (await store.ListRunsAsync("test", Token))[0].Status);
+		Assert.Equal(RunStatus.Completed, (await runner.ResumeAsync("test", cancellationToken: Token)).Status);
+	}
+
 	private static FakeHttp Pages()
 		=> new FakeHttp()
 			.On("https://shop.test/a", Ok("<h1>hello</h1>"))
@@ -122,17 +143,49 @@ public sealed class ReprocessTests : IDisposable
 		return site.SetHttpHandler(() => new Shared(http));
 	}
 
-	private async Task<ServiceProvider> BuildAsync(Action<PipelineBuilder> pipeline)
+	private async Task<ServiceProvider> BuildAsync(Action<PipelineBuilder> pipeline, Action<IServiceCollection>? extra = null)
 	{
-		var provider = new ServiceCollection()
+		var services = new ServiceCollection()
 			.AddSingleton(new KumoOptions { PollInterval = Poll })
 			.AddSingleton(new DomainRateLimiterOptions { MinDelay = TimeSpan.Zero })
 			.AddKumoSqlite(_database)
-			.AddKumo(k => k.AddPipeline("test", pipeline))
-			.BuildServiceProvider();
+			.AddKumo(k => k.AddPipeline("test", pipeline));
+		extra?.Invoke(services);
+		var provider = services.BuildServiceProvider();
 
 		await provider.MigrateKumoAsync(Token);
 		return provider;
+	}
+
+	// Reports every run as completed, as a status read just before another process changed it would.
+	public class StaleRunStore : DispatchProxy
+	{
+		private IKumoStore _inner = null!;
+
+		public static IKumoStore Create(IKumoStore inner)
+		{
+			var store = DispatchProxy.Create<IKumoStore, StaleRunStore>();
+			((StaleRunStore)(object)store)._inner = inner;
+			return store;
+		}
+
+		protected override object? Invoke(MethodInfo? targetMethod, object?[]? args)
+		{
+			ArgumentNullException.ThrowIfNull(targetMethod);
+
+			try
+			{
+				var result = targetMethod.Invoke(_inner, args);
+				return targetMethod.Name == nameof(IKumoStore.GetRunAsync) && result is Task<RunInfo?> run ? Stale(run) : result;
+			}
+			catch (TargetInvocationException e) when (e.InnerException is not null)
+			{
+				throw e.InnerException;
+			}
+		}
+
+		private static async Task<RunInfo?> Stale(Task<RunInfo?> run)
+			=> await run is { } info ? info with { Status = RunStatus.Completed } : null;
 	}
 
 	public sealed class ShoutSink : ISink<Shout>

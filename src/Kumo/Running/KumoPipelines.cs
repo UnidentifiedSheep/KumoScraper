@@ -3,10 +3,13 @@ using Kumo.Pipelines;
 
 namespace Kumo.Running;
 
-internal sealed class KumoPipelines(IEnumerable<PipelinePlan> pipelines, IReadOnlyDictionary<Type, string>? definitions = null)
+internal sealed class KumoPipelines(
+	IEnumerable<PipelinePlan> pipelines,
+	IReadOnlyDictionary<Type, IReadOnlyList<string>>? definitions = null)
 {
 	private readonly FrozenDictionary<string, PipelinePlan> _byName = pipelines.ToFrozenDictionary(p => p.Name, StringComparer.Ordinal);
-	private readonly FrozenDictionary<Type, string> _byDefinition = (definitions ?? new Dictionary<Type, string>()).ToFrozenDictionary();
+	private readonly FrozenDictionary<Type, IReadOnlyList<string>> _byDefinition =
+		(definitions ?? new Dictionary<Type, IReadOnlyList<string>>()).ToFrozenDictionary();
 
 	public IEnumerable<PipelinePlan> All => _byName.Values;
 
@@ -16,7 +19,15 @@ internal sealed class KumoPipelines(IEnumerable<PipelinePlan> pipelines, IReadOn
 
 	public string NameOf<TDefinition>()
 		where TDefinition : IPipelineDefinition
-		=> _byDefinition.GetValueOrDefault(typeof(TDefinition))
-			?? throw new ArgumentException(
-				$"Pipeline definition '{typeof(TDefinition).Name}' is not added; there are: {string.Join(", ", _byDefinition.Keys.Select(t => t.Name))}.");
+		=> SingleName(typeof(TDefinition), _byDefinition.GetValueOrDefault(typeof(TDefinition)));
+
+	/// <summary>By type only while the class defines one pipeline; with several the name has to be given.</summary>
+	public static string SingleName(Type definition, IReadOnlyList<string>? names)
+		=> names switch
+		{
+			null or [] => throw new ArgumentException($"Pipeline definition '{definition.Name}' is not added."),
+			[var name] => name,
+			_ => throw new ArgumentException(
+				$"Pipeline definition '{definition.Name}' defines several pipelines ({string.Join(", ", names)}); name the one you mean."),
+		};
 }

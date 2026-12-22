@@ -30,8 +30,8 @@ public sealed class FailureHandlingTests
 	{
 		SinkRetries = 2,
 		SinkFirstDelay = TimeSpan.FromMilliseconds(1),
-		RequestRetryDelay = TimeSpan.FromMilliseconds(1),
-		RequestAttempts = 2,
+		RequestFirstDelay = TimeSpan.FromMilliseconds(1),
+		RequestRetries = 1,
 		ReadFirstDelay = TimeSpan.FromMilliseconds(1),
 	};
 
@@ -50,7 +50,7 @@ public sealed class FailureHandlingTests
 		Assert.Equal(RunStatus.Completed, run.Status);
 		Assert.Equal([new Title("hello")], sink.Items);
 		var failure = Assert.Single(await Failures(provider, run.Id));
-		Assert.Equal((FailureKind.Entry, nameof(KumoRunnerTests.TitleProcessor)), (failure.Kind, failure.Stage));
+		Assert.Equal((FailureKind.Entry, FailureAction.Skip, nameof(KumoRunnerTests.TitleProcessor)), (failure.Kind, failure.Action, failure.Stage));
 		Assert.NotNull(failure.Seq);
 		Assert.Contains("a bug in the processor", failure.Error, StringComparison.Ordinal);
 	}
@@ -80,7 +80,9 @@ public sealed class FailureHandlingTests
 		var run = (await provider.GetRequiredService<IKumoStore>().ListRunsAsync("test", Token))[0];
 		Assert.Equal(RunStatus.Failed, run.Status);
 		var failure = Assert.Single(await Failures(provider, run.Id));
-		Assert.Equal((FailureKind.Entry, nameof(TitleSink)), (failure.Kind, failure.Stage));
+		Assert.Equal((FailureKind.Entry, FailureAction.Stop, nameof(TitleSink)), (failure.Kind, failure.Action, failure.Stage));
+		var stats = await provider.GetRequiredService<IKumoRunner>().GetStatsAsync(run.Id, Token);
+		Assert.Equal((0, 1), (Assert.Single(stats.Steps, s => s.Role == StageRole.Sink).Skipped, stats.Failures));
 	}
 
 	[Fact]
@@ -183,8 +185,9 @@ public sealed class FailureHandlingTests
 		Assert.Equal(2, http.CallsTo("https://shop.test/a"));
 		var store = provider.GetRequiredService<IKumoStore>();
 		var request = Assert.Single(await store.ListRequestsAsync(run.Id, Site, RequestStatus.Failed, 10, Token));
+		Assert.Equal((1, 1), (request.Attempts, request.Errors));
 		var failure = Assert.Single(await Failures(provider, run.Id));
-		Assert.Equal((FailureKind.Request, Site, request.Id), (failure.Kind, failure.Stage, failure.RequestId));
+		Assert.Equal((FailureKind.Request, FailureAction.Skip, Site, request.Id), (failure.Kind, failure.Action, failure.Stage, failure.RequestId));
 	}
 
 	[Fact]

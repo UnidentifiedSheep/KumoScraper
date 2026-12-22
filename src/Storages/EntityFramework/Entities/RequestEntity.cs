@@ -55,6 +55,9 @@ internal sealed class RequestEntity
 
 	public int Blocks { get; private set; }
 
+	/// <summary>Attempts that failed outside HTTP (storage, a handler); counted apart from <see cref="Attempts"/>.</summary>
+	public int Errors { get; private set; }
+
 	public long NextAttemptAt { get; private set; }
 
 	public long? LeasedUntil { get; private set; }
@@ -74,6 +77,7 @@ internal sealed class RequestEntity
 			Status,
 			Attempts,
 			Blocks,
+			Errors,
 			Ticks.ToTime(NextAttemptAt),
 			Ticks.ToTime(LeasedUntil),
 			EntryRefs.From(ParentStage, ParentSeq),

@@ -322,7 +322,7 @@ public sealed class KumoRunnerTests
 		var runId = (await provider.GetRequiredService<IKumoStore>().ListRunsAsync("test", Token))[0].Id;
 
 		gate.SetResult();
-		var run = await runner.ResumeAsync(runId, Token).WaitAsync(TimeSpan.FromSeconds(10), Token);
+		var run = await runner.ResumeAsync(runId, cancellationToken: Token).WaitAsync(TimeSpan.FromSeconds(10), Token);
 
 		Assert.Equal(RunStatus.Completed, run.Status);
 		Assert.Equal([new Shout("A"), new Shout("B")], sink.Items.OrderBy(i => i.Value));
@@ -342,7 +342,7 @@ public sealed class KumoRunnerTests
 		await using var provider = await BuildAsync(http, StreamingTitles(http, sink, "https://shop.test/a"));
 		var (runId, leasedUntil) = await CrashedRunAsync(provider, "https://shop.test/a", TimeSpan.FromMilliseconds(500));
 
-		var run = await provider.GetRequiredService<IKumoRunner>().ResumeAsync(runId, Token);
+		var run = await provider.GetRequiredService<IKumoRunner>().ResumeAsync(runId, cancellationToken: Token);
 
 		Assert.Equal(RunStatus.Completed, run.Status);
 		Assert.Equal([new Shout("A")], sink.Items);
@@ -373,7 +373,7 @@ public sealed class KumoRunnerTests
 		await using var provider = await BuildAsync(http, StreamingTitles(http, sink, "https://shop.test/a"));
 		var crashed = await provider.GetRequiredService<IKumoStore>().CreateRunAsync("test", Token);
 
-		var run = await provider.GetRequiredService<IKumoRunner>().ResumeAsync("test", Token);
+		var run = await provider.GetRequiredService<IKumoRunner>().ResumeAsync("test", cancellationToken: Token);
 
 		Assert.Equal(crashed.Id, run.Id);
 		Assert.Equal(RunStatus.Completed, run.Status);
@@ -389,20 +389,20 @@ public sealed class KumoRunnerTests
 		var runner = provider.GetRequiredService<IKumoRunner>();
 		var store = provider.GetRequiredService<IKumoStore>();
 
-		await Assert.ThrowsAsync<ArgumentException>(() => runner.ResumeAsync(Guid.NewGuid(), Token));
-		await Assert.ThrowsAsync<InvalidOperationException>(() => runner.ResumeAsync("test", Token));
+		await Assert.ThrowsAsync<ArgumentException>(() => runner.ResumeAsync(Guid.NewGuid(), cancellationToken: Token));
+		await Assert.ThrowsAsync<InvalidOperationException>(() => runner.ResumeAsync("test", cancellationToken: Token));
 		var foreign = await store.CreateRunAsync("ghost", Token);
-		await Assert.ThrowsAsync<ArgumentException>(() => runner.ResumeAsync(foreign.Id, Token));
+		await Assert.ThrowsAsync<ArgumentException>(() => runner.ResumeAsync(foreign.Id, cancellationToken: Token));
 
 		var running = runner.RunAsync("test", Token);
 		await Until(() => http.CallsTo("https://shop.test/b") == 1);
 		var active = (await store.ListRunsAsync("test", Token))[0].Id;
-		await Assert.ThrowsAsync<InvalidOperationException>(() => runner.ResumeAsync(active, Token));
+		await Assert.ThrowsAsync<InvalidOperationException>(() => runner.ResumeAsync(active, cancellationToken: Token));
 
 		gate.SetResult();
 		var completed = await running;
-		await Assert.ThrowsAsync<InvalidOperationException>(() => runner.ResumeAsync(completed.Id, Token));
-		await Assert.ThrowsAsync<InvalidOperationException>(() => runner.ResumeAsync("test", Token));
+		await Assert.ThrowsAsync<InvalidOperationException>(() => runner.ResumeAsync(completed.Id, cancellationToken: Token));
+		await Assert.ThrowsAsync<InvalidOperationException>(() => runner.ResumeAsync("test", cancellationToken: Token));
 	}
 
 	[Fact]
@@ -425,7 +425,7 @@ public sealed class KumoRunnerTests
 
 			Assert.Equal(("shouts", RunStatus.Completed), (run.Pipeline, run.Status));
 			Assert.Equal([new Shout("HELLO")], sink.Items);
-			await Assert.ThrowsAsync<InvalidOperationException>(() => runner.ResumeAsync<ShoutDefinition>(Token));
+			await Assert.ThrowsAsync<InvalidOperationException>(() => runner.ResumeAsync<ShoutDefinition>(cancellationToken: Token));
 			Assert.Equal(0, await runner.CleanupAsync<ShoutDefinition>(Token));
 		}
 	}

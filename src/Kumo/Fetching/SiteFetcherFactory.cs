@@ -12,7 +12,22 @@ internal static class SiteFetcherFactory
 {
 	public static string HttpClientName(string pipeline, SiteOptions site) => $"kumo:{pipeline}:{site.Name}";
 
-	public static SiteFetcher Create(IServiceProvider services, string pipeline, SiteOptions site, FailurePolicy failures)
+	/// <summary>The fetcher's components come from its own DI scope, disposed with it.</summary>
+	public static async Task<SiteFetcher> CreateAsync(IServiceProvider root, string pipeline, SiteOptions site, FailurePolicy failures)
+	{
+		var scope = root.CreateAsyncScope();
+		try
+		{
+			return Create(scope.ServiceProvider, pipeline, site, failures, scope);
+		}
+		catch
+		{
+			await scope.DisposeAsync().ConfigureAwait(false);
+			throw;
+		}
+	}
+
+	private static SiteFetcher Create(IServiceProvider services, string pipeline, SiteOptions site, FailurePolicy failures, AsyncServiceScope scope)
 	{
 		var time = services.GetRequiredService<TimeProvider>();
 		var fetcher = site.Fetcher == typeof(HttpFetcher)
@@ -31,7 +46,7 @@ internal static class SiteFetcherFactory
 			services.GetRequiredService<IKumoStore>(),
 			time,
 			(services.GetService<ILoggerFactory>() ?? NullLoggerFactory.Instance).CreateLogger<SiteFetcher>(),
-			[fetcher, .. classifiers, retries],
+			[fetcher, .. classifiers, retries, scope],
 			failures);
 	}
 }

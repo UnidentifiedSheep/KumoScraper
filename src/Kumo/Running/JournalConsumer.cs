@@ -11,6 +11,7 @@ internal abstract class JournalConsumer : IAsyncDisposable
 	private const int BatchSize = 50;
 
 	private object? _owned;
+	private IAsyncDisposable? _scope;
 
 	protected JournalConsumer(StepDefinition step, ConsumerContext context)
 	{
@@ -77,10 +78,19 @@ internal abstract class JournalConsumer : IAsyncDisposable
 			await Context.Store.LastSeqAsync(runId, Source, cancellationToken).ConfigureAwait(false),
 			Context.Partition);
 
-	/// <summary>The worker was created for this run, so it is disposed with the consumer.</summary>
-	public void Own(object worker) => _owned = worker;
+	/// <summary>A worker created for this run and the scope it came from are disposed with the consumer.</summary>
+	public void Own(object? worker, IAsyncDisposable scope)
+	{
+		_owned = worker;
+		_scope = scope;
+	}
 
-	public ValueTask DisposeAsync() => _owned.DisposeIfDisposableAsync();
+	public async ValueTask DisposeAsync()
+	{
+		await _owned.DisposeIfDisposableAsync().ConfigureAwait(false);
+		if (_scope is not null)
+			await _scope.DisposeAsync().ConfigureAwait(false);
+	}
 
 	/// <summary>The requests and the offset in one transaction.</summary>
 	protected async Task EnqueueAsync(
@@ -145,7 +155,7 @@ internal abstract class JournalConsumer : IAsyncDisposable
 		var transaction = await Context.Store.BeginAsync(runId, cancellationToken).ConfigureAwait(false);
 		await using (transaction.ConfigureAwait(false))
 		{
-			var failure = new NewFailure(FailureKind.Entry, Name, FailurePolicy.Describe(exception), entry.Seq);
+			var failure = new NewFailure(FailureKind.Entry, FailureAction.Skip, Name, FailurePolicy.Describe(exception), entry.Seq);
 			await transaction.RecordFailureAsync(failure, cancellationToken).ConfigureAwait(false);
 			await CommitOffsetAsync(transaction, entry, cancellationToken).ConfigureAwait(false);
 			await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);

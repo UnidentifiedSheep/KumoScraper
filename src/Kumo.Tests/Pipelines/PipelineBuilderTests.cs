@@ -230,6 +230,22 @@ public sealed class PipelineBuilderTests
 	}
 
 	[Fact]
+	public void One_definition_class_may_define_several_pipelines_then_runs_by_name()
+	{
+		var builder = new KumoBuilder().AddPipeline(new NamedDefinition("a")).AddPipeline(new NamedDefinition("b"));
+		var pipelines = new KumoPipelines(builder.Build(), builder.Definitions);
+
+		Assert.Equal(["a", "b"], pipelines.All.Select(p => p.Name).Order(StringComparer.Ordinal));
+		var error = Assert.Throws<ArgumentException>(() => pipelines.NameOf<NamedDefinition>());
+		Assert.Contains("defines several pipelines (a, b)", error.Message, StringComparison.Ordinal);
+		Assert.Throws<ArgumentException>(() => new KumoBuilder()
+			.AddPipeline(new NamedDefinition("a"))
+			.AddPipeline(new NamedDefinition("b"))
+			.RunOnStart<NamedDefinition>()
+			.Build());
+	}
+
+	[Fact]
 	public void Stable_names_must_be_unique_whoever_takes_them()
 	{
 		var error = Assert.Throws<ArgumentException>(() => new KumoBuilder().AddPipeline<ShopDefinition>().AddPipeline(new NamedDefinition("shop-v1")));

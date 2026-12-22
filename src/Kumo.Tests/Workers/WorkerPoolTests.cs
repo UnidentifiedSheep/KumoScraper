@@ -76,8 +76,15 @@ public sealed class WorkerPoolTests
 
 		await WaitForAsync(() => done.Count == 1);
 		source.Add(2);
-		finished = true;
 
+		// Finished only once 2 is done: the pool may ask before it takes 2, and would rightly stop.
+		while (done.Count < 2)
+		{
+			_time.Advance(TimeSpan.FromSeconds(1));
+			await Task.Delay(5, Token);
+		}
+
+		finished = true;
 		while (!run.IsCompleted)
 		{
 			_time.Advance(TimeSpan.FromSeconds(1));
