@@ -60,24 +60,28 @@ public sealed class KumoBuilder
 		return this;
 	}
 
-	internal IReadOnlyList<Type> Types => _types;
-
-	internal IReadOnlyDictionary<Type, IReadOnlyList<string>> Definitions
-		=> _definitions.ToDictionary(d => d.Key, d => (IReadOnlyList<string>)d.Value);
-
-	internal IReadOnlyList<RunOnStartOptions> Starts => _starts;
-
-	internal IReadOnlyList<PipelinePlan> Build()
+	/// <summary>Leaves the builder as it is, so it can be built again.</summary>
+	internal KumoSetup Build()
 	{
+		var starts = _starts.ToList();
 		foreach (var (definition, configure) in _typedStarts)
-			RunOnStart(KumoPipelines.SingleName(definition, _definitions.GetValueOrDefault(definition)), configure);
+		{
+			var start = new RunOnStartOptions(KumoPipelines.SingleName(definition, _definitions.GetValueOrDefault(definition)));
+			configure?.Invoke(start);
+			starts.Add(start);
+		}
 
-		_typedStarts.Clear();
+		if (starts.GroupBy(s => s.Pipeline).FirstOrDefault(g => g.Count() > 1) is { } twice)
+			throw new ArgumentException($"Pipeline '{twice.Key}' is run on start twice.");
 
-		if (_starts.Find(s => !_pipelines.Exists(p => p.Name == s.Pipeline)) is { } unknown)
+		if (starts.Find(s => !_pipelines.Exists(p => p.Name == s.Pipeline)) is { } unknown)
 			throw new ArgumentException($"RunOnStart names pipeline '{unknown.Pipeline}' that is not added.");
 
-		return [.. _pipelines.Select(p => p.Build())];
+		return new KumoSetup(
+			[.. _pipelines.Select(p => p.Build())],
+			_definitions.ToDictionary(d => d.Key, d => (IReadOnlyList<string>)[.. d.Value]),
+			[.. _types],
+			new RunOnStarts(starts));
 	}
 
 	private KumoBuilder Add(string name, Action<PipelineBuilder> configure, string owner)

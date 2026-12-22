@@ -72,11 +72,9 @@ internal abstract class JournalConsumer : IAsyncDisposable
 		}
 	}
 
-	public async Task<ConsumerProgress> ProgressAsync(Guid runId, CancellationToken cancellationToken)
-		=> new(
-			await Context.Store.GetOffsetAsync(runId, Name, Context.Partition.Index, cancellationToken).ConfigureAwait(false),
-			await Context.Store.LastSeqAsync(runId, Source, cancellationToken).ConfigureAwait(false),
-			Context.Partition);
+	public Partition Partition => Context.Partition;
+
+	public string SourceStage => Source;
 
 	/// <summary>A worker created for this run and the scope it came from are disposed with the consumer.</summary>
 	public void Own(object? worker, IAsyncDisposable scope)

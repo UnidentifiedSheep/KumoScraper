@@ -178,8 +178,8 @@ Kumo.Storage.Postgres — провайдер Postgres
   и пауза хоста (капча, 403 как ограничение скорости); `Reject(reason)` — soft 404; `Fail(reason)` —
   постоянная ошибка.
 - **`Set` — замена, `Use` — цепочка.** У сайта один fetcher, один лимитер, одна стратегия повторов,
-  один прокси-провайдер и один провайдер User-Agent (`SetFetcher`, `SetLimiter`, `SetRetryStrategy`,
-  `SetProxyProvider`, `SetUserAgentProvider`); классификаторов — цепочка (`UseClassifier`).
+  один прокси-провайдер и один провайдер User-Agent (`SetFetcher`, `SetLimiter`, `SetRetryStrategy`;
+  *план:* `SetProxyProvider`, `SetUserAgentProvider`); классификаторов — цепочка (`UseClassifier`).
   Компоненты сайта создаются из DI; если конструктор принимает `SiteOptions`, получает настройки
   своего сайта.
 - **Лимитер** (`IRequestLimiter`, `site.SetLimiter<T>()`) — singleton по типу, общий для всех сайтов и очередей, которые его указали;
@@ -187,8 +187,9 @@ Kumo.Storage.Postgres — провайдер Postgres
   параллельности, минимальный интервал между стартами и пауза на `Blocked` (по `Retry-After` или 30 с,
   удваивается при блокировках подряд до 10 мин, сбрасывается на `Accept`).
 - **Куки:** у каждого сайта свой `CookieContainer` (переживает пересоздание HTTP-обработчиков),
-  отключаются настройкой сайта.
-- **Настройки сайта** общие для всех очередей; **настройки очереди** (`Queue<TPage>(...)`) их уточняют:
+  отключаются настройкой сайта. Каждый run начинается с чистой сессии: cookies прошлого run'а сбрасываются
+  на старте. Два одновременных run'а одного пайплайна в одном процессе делят cookies.
+- **Настройки сайта** общие для всех очередей; *план:* **настройки очереди** (`Queue<TPage>(...)`) их уточняют —
   приоритет, `MaxRps`, свой прокси.
 - **Страницы из журнала** (`PageLoader`): запись журнала (`PageRecord` — ответ без тела + ключ тела + запрос)
   → тело из raw store → `Page.Create`. Родители загружаются на глубину, которую объявил процессор:
@@ -309,8 +310,8 @@ RawBodies     (Key, RunId, Body)                                                
 удаление по хранению — `RunRetention`. Ошибка на записи журнала уходит в `IKumoExceptionHandler`
 (по умолчанию пропуск с записью в `Failures`).
 
-`LISTEN/NOTIFY` (или Channel внутри процесса) служит только сигналом «появились данные».
-Сами данные всегда читаются из БД.
+*План:* `LISTEN/NOTIFY` (или Channel внутри процесса) как сигнал «появились данные» вместо опроса раз в
+`PollInterval`. Сами данные всегда читаются из БД.
 
 ## Целевой API
 
@@ -433,7 +434,7 @@ public class MyAgents  : IUserAgentProvider { ... }
 ### Конфигурация и пайплайн
 
 ```csharp
-services.AddKumoPostgres(configuration);      // или AddKumoSqlite(configuration) / AddKumoSqlite("kumo.db") / AddKumoSqliteInMemory()
+services.AddKumoPostgres(configuration);      // этап 5; сейчас AddKumoSqlite(configuration) / AddKumoSqlite("kumo.db") / AddKumoSqliteInMemory()
 
 services.AddKumo(k => k
     .AddPipeline("autoparts", p =>
@@ -443,12 +444,12 @@ services.AddKumo(k => k
         var site = p.Site("site", s => s
             .Start<CatalogPage>("https://site.com/catalog")
             .SetLimiter<SiteComLimiter>()
-            .SetProxyProvider<MyProxies>()
-            .SetUserAgentProvider<MyAgents>()
+            .SetProxyProvider<MyProxies>()                          // план
+            .SetUserAgentProvider<MyAgents>()                       // план
             .UseClassifier<DefaultResponseClassifier>()
             .UseClassifier<ForbiddenIsRateLimit>()
             .UseClassifier<CaptchaDetector>()
-            .Queue<ProductPage>(q => q.Priority(10).MaxRps(1)));    // карточки — раньше и медленнее
+            .Queue<ProductPage>(q => q.Priority(10).MaxRps(1)));    // план: карточки — раньше и медленнее
 
         site.Navigate<CatalogLinks>();                              // каталог, пагинация, карточки
 

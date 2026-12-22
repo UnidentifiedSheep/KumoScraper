@@ -431,6 +431,19 @@ public sealed class KumoRunnerTests
 	}
 
 	[Fact]
+	public async Task Every_run_starts_without_the_cookies_of_the_previous_one()
+	{
+		var http = new FakeHttp().On("https://shop.test/a", Ok("<h1>a</h1>"));
+		SiteOptions? site = null;
+		await using var provider = await BuildAsync(http, p => p.Site(Site, s => site = Configure(s, http).Start<TitlePage>("https://shop.test/a")));
+		site!.CookieContainer.Add(new Cookie("session", "previous-run", "/", "shop.test"));
+
+		await provider.GetRequiredService<IKumoRunner>().RunAsync("test", Token);
+
+		Assert.Empty(site.CookieContainer.GetCookies(new Uri("https://shop.test/")));
+	}
+
+	[Fact]
 	public async Task Unknown_pipeline_throws()
 	{
 		await using var provider = await BuildAsync(new FakeHttp(), p => p.Site(Site));

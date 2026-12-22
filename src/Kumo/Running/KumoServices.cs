@@ -21,10 +21,11 @@ public static class KumoServices
 
 		var builder = new KumoBuilder();
 		configure(builder);
-		var pipelines = builder.Build();
+		var setup = builder.Build();
+		var pipelines = setup.Pipelines;
 
-		services.AddSingleton(new KumoPipelines(pipelines, builder.Definitions));
-		services.TryAddSingleton(_ => KumoTypes.Create(pipelines, builder.Types));
+		services.AddSingleton(new KumoPipelines(pipelines, setup.Definitions));
+		services.TryAddSingleton(_ => KumoTypes.Create(pipelines, setup.Types));
 		services.TryAddSingleton(new KumoOptions());
 		services.TryAddSingleton(new DomainRateLimiterOptions());
 		services.TryAddSingleton<RunServices>();
@@ -37,9 +38,9 @@ public static class KumoServices
 		services.TryAddSingleton<IKumoExceptionHandler>(s => s.GetRequiredService<DefaultKumoExceptionHandler>());
 		services.AddKumoFetching();
 
-		if (builder.Starts.Count > 0)
+		if (setup.Starts.All.Count > 0)
 		{
-			services.AddSingleton(builder.Starts);
+			services.AddSingleton(setup.Starts);
 			services.AddHostedService<KumoHostedService>();
 		}
 

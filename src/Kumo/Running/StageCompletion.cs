@@ -63,11 +63,16 @@ internal sealed class StageCompletion(
 		return before.SequenceEqual(after);
 	}
 
+	// One read of the offsets and one of the journal's end per step, however many workers it has.
 	private async Task<List<ConsumerProgress>> ProgressAsync(IReadOnlyList<JournalConsumer> workers, CancellationToken cancellationToken)
 	{
 		var progress = new List<ConsumerProgress>(workers.Count);
-		foreach (var worker in workers)
-			progress.Add(await worker.ProgressAsync(runId, cancellationToken).ConfigureAwait(false));
+		foreach (var step in workers.GroupBy(w => w.Name))
+		{
+			var offsets = await store.GetOffsetsAsync(runId, step.Key, cancellationToken).ConfigureAwait(false);
+			var lastSeq = await store.LastSeqAsync(runId, step.First().SourceStage, cancellationToken).ConfigureAwait(false);
+			progress.AddRange(step.Select(w => new ConsumerProgress(offsets.GetValueOrDefault(w.Partition.Index), lastSeq, w.Partition)));
+		}
 
 		return progress;
 	}

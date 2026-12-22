@@ -15,6 +15,10 @@ internal static class SiteFetcherFactory
 	/// <summary>The fetcher's components come from its own DI scope, disposed with it.</summary>
 	public static async Task<SiteFetcher> CreateAsync(IServiceProvider root, string pipeline, SiteOptions site, FailurePolicy failures)
 	{
+		// A run is a session of its own: cookies of the previous run are dropped; the container outlives handler rotation.
+		foreach (var cookie in site.CookieContainer.GetAllCookies().Cast<System.Net.Cookie>())
+			cookie.Expired = true;
+
 		var scope = root.CreateAsyncScope();
 		try
 		{

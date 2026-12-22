@@ -2,6 +2,8 @@ namespace Kumo.Pipelines;
 
 public sealed class StepOptions
 {
+	public const int MaxParallelism = 64;
+
 	internal string? Name { get; private set; }
 
 	internal int? ParentDepth { get; private set; }
@@ -33,8 +35,6 @@ public sealed class StepOptions
 		return this;
 	}
 
-	public const int MaxParallelism = 64;
-
 	/// <summary>n workers, each on the entries with <c>seq % n</c> equal to its index; fixed for a run once it starts.</summary>
 	public StepOptions Parallelism(int workers)
 	{
@@ -53,14 +53,14 @@ public sealed class StepOptions
 
 	internal string NameOr(Type type) => Name ?? StepNames.Of(type);
 
-	internal int DepthFor(StepSource source, int pagesDefault)
+	internal int DepthFor(string step, StepSource source, int pagesDefault)
 	{
 		if (source.IsPages)
 			return ParentDepth ?? pagesDefault;
 
 		return ParentDepth is null
 			? 0
-			: throw new ArgumentException($"WithParents applies to steps that read pages; '{Name}' reads {source.Type.Name}.");
+			: throw new ArgumentException($"WithParents applies to steps that read pages; '{step}' reads {source.Type.Name}.");
 	}
 
 	internal void EnsureNoName(string name)

@@ -26,7 +26,8 @@ public sealed class SiteBuilder
 
 		var options = StepOptions.Of(configure);
 		var source = StepSource.Pages(Options.Name, page);
-		_pipeline.Add(new NavigateStep(options.NameOr(typeof(TNavigator)), source, options.DepthFor(source, 0), typeof(TNavigator))
+		var name = options.NameOr(typeof(TNavigator));
+		_pipeline.Add(new NavigateStep(name, source, options.DepthFor(name, source, 0), typeof(TNavigator))
 		{
 			Parallelism = options.Degree,
 		});
@@ -96,9 +97,10 @@ public sealed class SiteBuilder
 
 		var options = StepOptions.Of(configure);
 		var from = StepSource.Output(source.Step, typeof(T));
-		options.DepthFor(from, 0);
+		var name = options.Name ?? $"{Options.Name}<-{source.Step}";
+		options.DepthFor(name, from, 0);
 		_pipeline.Add(new FeedStep(
-			options.Name ?? $"{Options.Name}<-{source.Step}",
+			name,
 			from,
 			options.IsStreaming,
 			Options.Name,
@@ -132,7 +134,7 @@ public sealed class SiteBuilder
 		Func<IServiceProvider, object> create)
 	{
 		var source = StepSource.Pages(Options.Name, page);
-		_pipeline.Add(new ProcessStep(name, source, options.DepthFor(source, 1), options.IsStreaming, declarer, create, typeof(TOutput))
+		_pipeline.Add(new ProcessStep(name, source, options.DepthFor(name, source, 1), options.IsStreaming, declarer, create, typeof(TOutput))
 		{
 			Parallelism = options.Degree,
 		});

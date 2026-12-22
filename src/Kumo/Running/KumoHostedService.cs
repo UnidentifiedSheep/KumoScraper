@@ -6,7 +6,7 @@ namespace Kumo.Running;
 
 /// <summary>Runs the pipelines of <c>RunOnStart</c> with the application; stopping the application cancels them.</summary>
 internal sealed partial class KumoHostedService(
-	IReadOnlyList<RunOnStartOptions> starts,
+	RunOnStarts starts,
 	IKumoRunner runner,
 	IKumoStore store,
 	IHostApplicationLifetime lifetime,
@@ -14,8 +14,8 @@ internal sealed partial class KumoHostedService(
 {
 	protected override async Task ExecuteAsync(CancellationToken stoppingToken)
 	{
-		var succeeded = await Task.WhenAll(starts.Select(s => RunAsync(s, stoppingToken))).ConfigureAwait(false);
-		if (stoppingToken.IsCancellationRequested || !starts.Any(s => s.StopApplicationWhenDone))
+		var succeeded = await Task.WhenAll(starts.All.Select(s => RunAsync(s, stoppingToken))).ConfigureAwait(false);
+		if (stoppingToken.IsCancellationRequested || !starts.All.Any(s => s.StopApplicationWhenDone))
 			return;
 
 		if (succeeded.Contains(false))

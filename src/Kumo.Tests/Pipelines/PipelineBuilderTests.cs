@@ -208,7 +208,8 @@ public sealed class PipelineBuilderTests
 	{
 		var builder = new KumoBuilder().AddPipeline("test", p => p.Site("shop")).RegisterType<Unused>();
 
-		Assert.Contains(typeof(Unused), KumoTypes.Create(builder.Build(), builder.Types).Types);
+		var setup = builder.Build();
+		Assert.Contains(typeof(Unused), KumoTypes.Create(setup.Pipelines, setup.Types).Types);
 	}
 
 	[Fact]
@@ -220,12 +221,13 @@ public sealed class PipelineBuilderTests
 			.AddPipeline("lambda", p => p.Site("shop"))
 			.RunOnStart<ShopDefinition>();
 
-		var pipelines = new KumoPipelines(builder.Build(), builder.Definitions);
+		var setup = builder.Build();
+		var pipelines = new KumoPipelines(setup.Pipelines, setup.Definitions);
 
 		Assert.Equal(["lambda", "other", "shop-v1"], pipelines.All.Select(p => p.Name).Order(StringComparer.Ordinal));
 		Assert.Equal("shop-v1", pipelines.NameOf<ShopDefinition>());
 		Assert.Equal("other", pipelines.NameOf<NamedDefinition>());
-		Assert.Equal("shop-v1", Assert.Single(builder.Starts).Pipeline);
+		Assert.Equal("shop-v1", Assert.Single(setup.Starts.All).Pipeline);
 		Assert.Throws<ArgumentException>(() => pipelines.NameOf<UnusedDefinition>());
 	}
 
@@ -233,7 +235,8 @@ public sealed class PipelineBuilderTests
 	public void One_definition_class_may_define_several_pipelines_then_runs_by_name()
 	{
 		var builder = new KumoBuilder().AddPipeline(new NamedDefinition("a")).AddPipeline(new NamedDefinition("b"));
-		var pipelines = new KumoPipelines(builder.Build(), builder.Definitions);
+		var setup = builder.Build();
+		var pipelines = new KumoPipelines(setup.Pipelines, setup.Definitions);
 
 		Assert.Equal(["a", "b"], pipelines.All.Select(p => p.Name).Order(StringComparer.Ordinal));
 		var error = Assert.Throws<ArgumentException>(() => pipelines.NameOf<NamedDefinition>());
@@ -243,6 +246,29 @@ public sealed class PipelineBuilderTests
 			.AddPipeline(new NamedDefinition("b"))
 			.RunOnStart<NamedDefinition>()
 			.Build());
+	}
+
+	[Fact]
+	public void Build_leaves_the_builder_as_it_was()
+	{
+		var builder = new KumoBuilder().AddPipeline<ShopDefinition>().RunOnStart<ShopDefinition>();
+
+		var first = builder.Build();
+		var second = builder.Build();
+
+		Assert.Equal(["shop-v1"], first.Starts.All.Select(s => s.Pipeline));
+		Assert.Equal(["shop-v1"], second.Starts.All.Select(s => s.Pipeline));
+		Assert.Throws<ArgumentException>(() => new KumoBuilder().AddPipeline<ShopDefinition>().RunOnStart("shop-v1").RunOnStart<ShopDefinition>().Build());
+	}
+
+	[Fact]
+	public void With_parents_on_items_names_the_step_even_without_named()
+	{
+		var error = Assert.Throws<ArgumentException>(() => Build(p => p.Site("shop")
+			.Process<TitleProcessor, Title>()
+			.Process<ShoutProcessor, Shout>(o => o.WithParents(1))));
+
+		Assert.Contains($"'{nameof(ShoutProcessor)}' reads {nameof(Title)}", error.Message, StringComparison.Ordinal);
 	}
 
 	[Fact]
@@ -283,7 +309,7 @@ public sealed class PipelineBuilderTests
 	}
 
 	private static PipelinePlan Build(Action<PipelineBuilder> configure)
-		=> Assert.Single(new KumoBuilder().AddPipeline("test", configure).Build());
+		=> Assert.Single(new KumoBuilder().AddPipeline("test", configure).Build().Pipelines);
 
 	public sealed class TitlePage : HtmlPage
 	{
