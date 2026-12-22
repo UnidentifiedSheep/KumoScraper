@@ -4,12 +4,11 @@ using Kumo.Abstractions.Pages;
 
 namespace Kumo.Tests.Base;
 
-/// <summary>Pages built without network, for tests of processors and navigators.</summary>
 public static class TestPages
 {
 	extension(Page)
 	{
-		/// <summary>Bytes are not re-encoded; content type defaults from the file extension.</summary>
+		/// <summary>Bytes are not re-encoded; content type from the extension.</summary>
 		public static TPage FromFile<TPage>(string path, string url, string? contentType = null, Page? parent = null)
 			where TPage : Page, new()
 			=> FromBytes<TPage>(File.ReadAllBytes(path), url, contentType ?? ContentTypeOf(path), parent);

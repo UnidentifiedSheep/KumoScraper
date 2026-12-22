@@ -1,6 +1,6 @@
 namespace Kumo.Abstractions.Http;
 
-/// <summary>One link of a site's classifier chain: sees the attempt and the verdict so far, returns it or its own.</summary>
+/// <summary>A link of the site's chain: sees the verdict so far, returns it or its own.</summary>
 public interface IResponseClassifier
 {
 	ResponseVerdict Classify(FetchOutcome outcome);

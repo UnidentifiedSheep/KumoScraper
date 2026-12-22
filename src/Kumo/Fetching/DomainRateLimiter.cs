@@ -3,7 +3,6 @@ using Kumo.Abstractions.Http;
 
 namespace Kumo.Fetching;
 
-/// <summary>Per host: a concurrency limit, a minimum delay between starts and a pause when the host blocks us.</summary>
 public sealed class DomainRateLimiter(DomainRateLimiterOptions options, TimeProvider time) : IRequestLimiter, IDisposable
 {
 	private readonly ConcurrentDictionary<string, Host> _hosts = new(StringComparer.OrdinalIgnoreCase);
@@ -14,7 +13,7 @@ public sealed class DomainRateLimiter(DomainRateLimiterOptions options, TimeProv
 		await host.Slots.WaitAsync(cancellationToken).ConfigureAwait(false);
 		try
 		{
-			// A pause may start while we wait, so the start time is decided again after every wait.
+			// A pause may start while we wait, so check again after every wait.
 			while (host.Reserve(time.GetUtcNow(), options.MinDelay) is { } wait)
 				await Task.Delay(wait, time, cancellationToken).ConfigureAwait(false);
 
@@ -51,7 +50,6 @@ public sealed class DomainRateLimiter(DomainRateLimiterOptions options, TimeProv
 
 		public SemaphoreSlim Slots { get; } = new(concurrency, concurrency);
 
-		/// <returns>How long to wait, or <c>null</c> when the request may start now (and the slot is taken).</returns>
 		public TimeSpan? Reserve(DateTimeOffset now, TimeSpan minDelay)
 		{
 			lock (_lock)

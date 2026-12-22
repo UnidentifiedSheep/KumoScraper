@@ -2,10 +2,7 @@ using Kumo.Abstractions.Http;
 
 namespace Kumo.Fetching;
 
-/// <summary>
-/// Decides by status and error. Used alone when a site sets no classifiers; in a chain of your own put it
-/// (or a class inheriting it) first. Inherit to change the table.
-/// </summary>
+/// <summary>Used alone when a site sets no classifiers.</summary>
 public class DefaultResponseClassifier(TimeProvider time) : IResponseClassifier
 {
 	public ResponseVerdict Classify(FetchOutcome outcome)
@@ -23,7 +20,7 @@ public class DefaultResponseClassifier(TimeProvider time) : IResponseClassifier
 
 	protected virtual ResponseVerdict OnSuccess(Response response) => ResponseVerdict.Accept;
 
-	/// <summary>429 — blocked; 408 and 5xx — retry; 404 and 410 — reject; anything else — fail.</summary>
+	/// <summary>429 — blocked; 408, 5xx — retry; 404, 410 — reject; anything else — fail.</summary>
 	protected virtual ResponseVerdict OnStatus(Response response)
 	{
 		ArgumentNullException.ThrowIfNull(response);
@@ -38,7 +35,6 @@ public class DefaultResponseClassifier(TimeProvider time) : IResponseClassifier
 		};
 	}
 
-	/// <summary>Network errors and timeouts are worth another try; a body over the limit is not.</summary>
 	protected virtual ResponseVerdict OnException(Exception exception)
 	{
 		ArgumentNullException.ThrowIfNull(exception);

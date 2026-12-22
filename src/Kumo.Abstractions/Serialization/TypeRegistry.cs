@@ -3,10 +3,7 @@ using System.Reflection;
 
 namespace Kumo.Abstractions.Serialization;
 
-/// <summary>
-/// Names stored in journals and queues for the types of a pipeline, fixed at startup.
-/// Name: <see cref="KumoTypeAttribute"/> or the full name.
-/// </summary>
+/// <summary>Fixed at startup; a name is <see cref="KumoTypeAttribute"/> or the full name.</summary>
 public sealed class TypeRegistry
 {
 	private readonly FrozenDictionary<string, Type> _types;
@@ -20,7 +17,6 @@ public sealed class TypeRegistry
 
 	public IReadOnlyCollection<Type> Types => _names.Keys;
 
-	/// <exception cref="ArgumentException">Two types share a name, or a type has none.</exception>
 	public static TypeRegistry Create(IEnumerable<Type> types)
 	{
 		ArgumentNullException.ThrowIfNull(types);

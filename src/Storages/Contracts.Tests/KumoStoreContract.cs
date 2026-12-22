@@ -7,7 +7,7 @@ using Microsoft.Extensions.Time.Testing;
 
 namespace Kumo.Storage.Contracts.Tests;
 
-/// <summary>Behaviour every <see cref="IKumoStore"/> must have. Inherit and provide the store.</summary>
+/// <summary>Behaviour every <see cref="IKumoStore"/> must have.</summary>
 public abstract class KumoStoreContract : IAsyncLifetime
 {
 	private static readonly TimeSpan Lease = TimeSpan.FromMinutes(1);
@@ -27,8 +27,6 @@ public abstract class KumoStoreContract : IAsyncLifetime
 		GC.SuppressFinalize(this);
 		return ValueTask.CompletedTask;
 	}
-
-	// Runs
 
 	[Fact]
 	public async Task Run_is_created_running_and_found_as_unfinished()
@@ -84,8 +82,6 @@ public abstract class KumoStoreContract : IAsyncLifetime
 
 		Assert.Null(await Store.GetRunAsync(run.Id, Token));
 	}
-
-	// Queue
 
 	[Fact]
 	public async Task Enqueue_skips_duplicates_per_site_and_run()
@@ -298,8 +294,6 @@ public abstract class KumoStoreContract : IAsyncLifetime
 		Assert.Equal(0, (await Store.CountAsync(run.Id, "shop", Token)).Pending);
 	}
 
-	// Journal and offsets
-
 	[Fact]
 	public async Task Journal_numbers_entries_per_stage_from_one()
 	{
@@ -360,8 +354,6 @@ public abstract class KumoStoreContract : IAsyncLifetime
 		Assert.Equal(7, await Store.GetOffsetAsync(run.Id, "parser", 1, Token));
 		Assert.Equal(0, await Store.GetOffsetAsync(run.Id, "sink", 0, Token));
 	}
-
-	// Transactions
 
 	[Fact]
 	public async Task Transaction_applies_everything_on_commit()

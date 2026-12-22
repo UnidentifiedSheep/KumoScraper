@@ -3,7 +3,6 @@ using Kumo.Abstractions.Storage;
 
 namespace Kumo.Fetching.Verdicts;
 
-/// <summary>Back to the queue when the strategy says so, otherwise failed.</summary>
 internal sealed class RetryHandler(IKumoStore store, TimeProvider time) : IVerdictHandler
 {
 	public ResponseVerdictKind Kind => ResponseVerdictKind.Retry;

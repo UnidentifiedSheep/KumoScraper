@@ -3,10 +3,8 @@ using Kumo.Abstractions.Storage;
 
 namespace Kumo.Storage.EntityFramework.Entities;
 
-/// <summary>A queued request. Rows are changed by set-based statements; the rules live in <see cref="Queue"/>.</summary>
 internal sealed class RequestEntity
 {
-	/// <summary>A new request: pending, due now, no attempts yet. The id is assigned by the database.</summary>
 	public RequestEntity(
 		Guid runId,
 		string site,
@@ -52,10 +50,9 @@ internal sealed class RequestEntity
 
 	public RequestStatus Status { get; private set; }
 
-	/// <summary>Downloads tried, without the blocked ones.</summary>
+	/// <summary>Blocked attempts are not counted.</summary>
 	public int Attempts { get; private set; }
 
-	/// <summary>Times the site blocked or rate-limited this request.</summary>
 	public int Blocks { get; private set; }
 
 	public long NextAttemptAt { get; private set; }

@@ -3,13 +3,11 @@ using Kumo.Abstractions.Pages;
 
 namespace Kumo.Abstractions.Http;
 
-/// <summary>Serializable request: data only, so it can be stored in the queue and resumed.</summary>
 public sealed record Request
 {
 	/// <summary>Absolute, or relative to the page the request was made from.</summary>
 	public required Uri Url { get; init; }
 
-	/// <summary>Decides the queue the request goes to and how the response is parsed.</summary>
 	public required Type PageType { get; init; }
 
 	public string Method { get; init; } = "GET";
@@ -41,7 +39,6 @@ public sealed record Request
 		};
 	}
 
-	/// <summary>Body serialized with <see cref="JsonSerializerOptions.Web"/>.</summary>
 	public static Request PostJson<TPage>(string url, object body) where TPage : Page, new()
 		=> Post<TPage>(url, JsonSerializer.SerializeToUtf8Bytes(body, JsonSerializerOptions.Web), "application/json");
 

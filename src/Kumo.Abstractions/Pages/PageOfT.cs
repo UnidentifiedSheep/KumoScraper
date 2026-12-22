@@ -2,7 +2,7 @@ using Kumo.Abstractions.Http;
 
 namespace Kumo.Abstractions.Pages;
 
-/// <summary>A page with a document, parsed lazily and once.</summary>
+/// <summary>The document is parsed lazily, once.</summary>
 public abstract class Page<TDocument> : Page
 {
 	private readonly Lock _lock = new();
@@ -10,7 +10,6 @@ public abstract class Page<TDocument> : Page
 	private bool _isParsed;
 	private bool _isDisposed;
 
-	/// <summary>Override on a concrete page to handle a site's quirks.</summary>
 	protected abstract IPageParser<TDocument> Parser { get; }
 
 	public TDocument Document

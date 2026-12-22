@@ -1,9 +1,9 @@
 namespace Kumo.Abstractions.Storage;
 
-/// <summary>All or nothing: disposing without <see cref="CommitAsync"/> discards every change.</summary>
+/// <summary>Disposing without <see cref="CommitAsync"/> discards every change.</summary>
 public interface IKumoTransaction : IAsyncDisposable
 {
-	/// <summary>Requests already queued in this site and run (same fingerprint) are skipped.</summary>
+	/// <summary>Requests with a fingerprint already queued in this site and run are skipped.</summary>
 	Task EnqueueAsync(string site, IEnumerable<NewRequest> requests, CancellationToken cancellationToken);
 
 	Task AppendAsync(string stage, IEnumerable<NewJournalEntry> entries, CancellationToken cancellationToken);
@@ -12,13 +12,10 @@ public interface IKumoTransaction : IAsyncDisposable
 
 	Task RetryAsync(long requestId, DateTimeOffset at, string reason, CancellationToken cancellationToken);
 
-	/// <summary>
-	/// Gives an unused lease back: the request is pending again and the attempt is not counted.
-	/// Does nothing if the lease is no longer the one given out at <paramref name="leasedUntil"/>.
-	/// </summary>
+	/// <summary>Gives an unused lease back without counting the attempt; does nothing if the lease changed.</summary>
 	Task ReleaseAsync(long requestId, DateTimeOffset leasedUntil, CancellationToken cancellationToken);
 
-	/// <summary>Back to the queue like a retry, but counted as a block, not as an attempt.</summary>
+	/// <summary>Like a retry, but counted as a block, not an attempt.</summary>
 	Task BlockAsync(long requestId, DateTimeOffset at, string reason, CancellationToken cancellationToken);
 
 	Task RejectAsync(long requestId, string reason, CancellationToken cancellationToken);

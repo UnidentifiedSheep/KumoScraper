@@ -3,7 +3,6 @@ using Kumo.Abstractions.Storage;
 
 namespace Kumo.Fetching.Verdicts;
 
-/// <summary>Like a retry, but counted as a block instead of an attempt.</summary>
 internal sealed class BlockHandler(IKumoStore store, TimeProvider time) : IVerdictHandler
 {
 	public ResponseVerdictKind Kind => ResponseVerdictKind.Blocked;

@@ -3,7 +3,6 @@ using Kumo.Abstractions.Http;
 
 namespace Kumo.Abstractions.Serialization;
 
-/// <summary>Requests as JSON; the page type is stored by its registered name.</summary>
 public sealed class RequestSerializer(TypeRegistry types)
 {
 	public byte[] Serialize(Request request)

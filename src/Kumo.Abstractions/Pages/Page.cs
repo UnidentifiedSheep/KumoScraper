@@ -3,7 +3,7 @@ using Kumo.Abstractions.Http;
 
 namespace Kumo.Abstractions.Pages;
 
-/// <summary>A downloaded page. Concrete page types need a public parameterless constructor.</summary>
+/// <summary>Concrete page types need a public parameterless constructor.</summary>
 public abstract class Page : IDisposable
 {
 	private const DynamicallyAccessedMemberTypes Ctor =
@@ -15,7 +15,6 @@ public abstract class Page : IDisposable
 	public Response Response => _response ?? throw new InvalidOperationException(
 		$"Page '{GetType().Name}' is not initialized. Create pages with Page.Create.");
 
-	/// <summary>The page this one was followed from.</summary>
 	public Page? Parent { get; private set; }
 
 	public Uri Url => Response.Url;
@@ -24,7 +23,7 @@ public abstract class Page : IDisposable
 
 	public TPage? ParentAs<TPage>() where TPage : Page => Parent as TPage;
 
-	/// <param name="ownsParent">Dispose the parent together with this page, e.g. when it was loaded just for it.</param>
+	/// <param name="ownsParent">Dispose the parent together with this page.</param>
 	public static TPage Create<TPage>(Response response, Page? parent = null, bool ownsParent = false)
 		where TPage : Page, new()
 	{
@@ -33,7 +32,6 @@ public abstract class Page : IDisposable
 		return page;
 	}
 
-	/// <inheritdoc cref="Create{TPage}(Response, Page?, bool)"/>
 	public static Page Create(
 		[DynamicallyAccessedMembers(Ctor)] Type pageType,
 		Response response,

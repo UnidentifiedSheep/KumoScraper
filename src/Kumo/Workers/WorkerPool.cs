@@ -2,14 +2,9 @@ using System.Threading.Channels;
 
 namespace Kumo.Workers;
 
-/// <summary>
-/// N workers that take the next item as soon as they are free, so a slow item holds only its own worker.
-/// Knows nothing about what the items are: the caller says how to take them, process them and when all is done.
-/// One item's failure goes to <c>onError</c> and does not stop the others.
-/// </summary>
+/// <summary>N workers take the next item as soon as they are free; one failure does not stop the others.</summary>
 internal sealed class WorkerPool<T>(int workers, TimeSpan pollInterval, TimeProvider time)
 {
-	/// <param name="take">Up to n items that are ready now; an empty list when nothing is.</param>
 	/// <param name="isDone">Asked when nothing is ready and nothing is in progress.</param>
 	public async Task RunAsync(
 		Func<int, CancellationToken, Task<IReadOnlyList<T>>> take,
@@ -18,7 +13,6 @@ internal sealed class WorkerPool<T>(int workers, TimeSpan pollInterval, TimeProv
 		Action<T, Exception> onError,
 		CancellationToken cancellationToken)
 	{
-		// No more items wait in the channel than there are workers, so a taken item starts almost at once.
 		var channel = Channel.CreateBounded<T>(new BoundedChannelOptions(workers) { SingleWriter = true });
 		using var busy = new Workers(workers, pollInterval, time);
 
@@ -54,8 +48,7 @@ internal sealed class WorkerPool<T>(int workers, TimeSpan pollInterval, TimeProv
 		}
 	}
 
-	/// <summary>Takes once and processes what it got, all at the same time.</summary>
-	/// <returns>How many items were taken.</returns>
+	/// <summary>Takes once and processes everything taken at the same time.</summary>
 	public async Task<int> RunOnceAsync(
 		Func<int, CancellationToken, Task<IReadOnlyList<T>>> take,
 		Func<T, CancellationToken, Task> process,
@@ -103,7 +96,6 @@ internal sealed class WorkerPool<T>(int workers, TimeSpan pollInterval, TimeProv
 		}
 	}
 
-	/// <summary>How many workers are busy, and a signal when one is freed.</summary>
 	private sealed class Workers(int count, TimeSpan pollInterval, TimeProvider time) : IDisposable
 	{
 		private readonly SemaphoreSlim _freed = new(0);
@@ -121,7 +113,7 @@ internal sealed class WorkerPool<T>(int workers, TimeSpan pollInterval, TimeProv
 			_freed.Release();
 		}
 
-		/// <summary>Until a worker is freed or the poll interval passes (something may be ready by then).</summary>
+		/// <summary>Until a worker is freed or the poll interval passes.</summary>
 		public async Task WaitAsync(CancellationToken cancellationToken)
 		{
 			using var stop = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);

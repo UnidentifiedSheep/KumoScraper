@@ -3,7 +3,7 @@ using System.Net;
 
 namespace Kumo.Tests.Fetching;
 
-/// <summary>Answers by URL; a URL may have a sequence of answers, the last one repeats.</summary>
+/// <summary>Answers by URL; the last answer of a sequence repeats.</summary>
 internal sealed class FakeHttp : HttpMessageHandler
 {
 	private readonly ConcurrentDictionary<string, Queue<Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>>>> _answers = new();

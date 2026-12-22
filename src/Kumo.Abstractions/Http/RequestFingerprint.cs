@@ -3,7 +3,6 @@ using System.Text;
 
 namespace Kumo.Abstractions.Http;
 
-/// <summary>Identity of a request for deduplication: method, normalized URL, page type and body.</summary>
 public static class RequestFingerprint
 {
 	public static string Compute(Request request)
@@ -23,7 +22,7 @@ public static class RequestFingerprint
 		return Convert.ToHexStringLower(hash.GetHashAndReset().AsSpan(0, 16));
 	}
 
-	/// <summary>Lower-case scheme and host, no default port or fragment, query parameters sorted.</summary>
+	/// <summary>Lower-case scheme and host, no default port or fragment, sorted query.</summary>
 	public static string NormalizeUrl(Uri url)
 	{
 		ArgumentNullException.ThrowIfNull(url);

@@ -9,17 +9,14 @@ using Kumo.Abstractions.Pages;
 
 namespace Kumo.Pages.Html;
 
-/// <summary>
-/// Charset comes from <c>Content-Type</c>, then BOM or <c>&lt;meta charset&gt;</c>.
-/// Relative links resolve against the response URL.
-/// </summary>
+/// <summary>Charset from <c>Content-Type</c>, then BOM or <c>&lt;meta charset&gt;</c>.</summary>
 public sealed class HtmlPageParser : IPageParser<IHtmlDocument>
 {
 	private readonly Encoding? _encoding;
 
 	static HtmlPageParser() => Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
 
-	/// <param name="encoding">Forces the encoding regardless of headers and meta tags.</param>
+	/// <param name="encoding">Wins over headers and meta tags.</param>
 	public HtmlPageParser(Encoding? encoding = null) => _encoding = encoding;
 
 	public static HtmlPageParser Default { get; } = new();
@@ -42,7 +39,6 @@ public sealed class HtmlPageParser : IPageParser<IHtmlDocument>
 		return (IHtmlDocument)document;
 	}
 
-	// Always parse as HTML, keeping only the charset of the original content type.
 	private string ContentType(Response response)
 	{
 		var charset = _encoding?.WebName;

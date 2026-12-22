@@ -3,10 +3,8 @@ using Microsoft.EntityFrameworkCore;
 
 namespace Kumo.Storage.EntityFramework;
 
-/// <summary>Append-only journals numbered from 1 per stage, and consumer offsets. Single SQL statements.</summary>
 internal static class Journal
 {
-	/// <summary>Takes the next number of the stage: the last one plus 1.</summary>
 	public static Task AppendAsync(KumoDbContext context, StageItemEntity item, CancellationToken cancellationToken)
 		=> context.Database.ExecuteSqlAsync(
 			$"""

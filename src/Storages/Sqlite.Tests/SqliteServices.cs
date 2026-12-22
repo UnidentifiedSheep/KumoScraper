@@ -6,7 +6,6 @@ namespace Kumo.Storage.Sqlite.Tests;
 
 internal static class SqliteServices
 {
-	/// <param name="path">A file, or <c>null</c> for an in-memory database.</param>
 	public static async Task<ServiceProvider> CreateAsync(TypeRegistry types, TimeProvider? time = null, string? path = null)
 	{
 		var services = new ServiceCollection().AddSingleton(types);

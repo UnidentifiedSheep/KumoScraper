@@ -1,6 +1,5 @@
 namespace Kumo.Storage.EntityFramework.Entities;
 
-/// <summary>Where a consumer stopped. Written by <see cref="Journal"/>.</summary>
 internal sealed class StageOffsetEntity
 {
 	public StageOffsetEntity(Guid runId, string consumer, int partition, long lastSeq)

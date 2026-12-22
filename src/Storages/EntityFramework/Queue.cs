@@ -4,16 +4,12 @@ using Microsoft.EntityFrameworkCore;
 
 namespace Kumo.Storage.EntityFramework;
 
-/// <summary>
-/// The request state machine: <c>Pending → Leased → Done | Rejected | Failed</c>, retry back to <c>Pending</c>.
-/// Hot operations are single SQL statements; quoted identifiers keep them portable between providers.
-/// </summary>
+/// <summary><c>Pending → Leased → Done | Rejected | Failed</c>; retry and block go back to <c>Pending</c>.</summary>
 internal static class Queue
 {
 	private const int Pending = (int)RequestStatus.Pending;
 	private const int Leased = (int)RequestStatus.Leased;
 
-	/// <summary>Skipped when the site already has a request with the same fingerprint in this run.</summary>
 	public static Task EnqueueAsync(KumoDbContext context, RequestEntity request, CancellationToken cancellationToken)
 		=> context.Database.ExecuteSqlAsync(
 			$"""
@@ -24,10 +20,7 @@ internal static class Queue
 			""",
 			cancellationToken);
 
-	/// <summary>
-	/// Due pending requests by priority, then FIFO. Expired leases go back to pending first, in a separate
-	/// statement: one condition per statement lets both use the queue index instead of scanning the site.
-	/// </summary>
+	/// <summary>Expired leases are reclaimed in their own statement: one condition per statement keeps the index in use.</summary>
 	public static async Task<List<RequestEntity>> LeaseAsync(
 		KumoDbContext context,
 		Guid runId,
@@ -99,7 +92,7 @@ internal static class Queue
 				.SetProperty(r => r.LastError, reason),
 			cancellationToken);
 
-	/// <summary>Only the lease that was given out: after it expired the request may belong to someone else.</summary>
+	/// <summary>Only the lease that was given out: after it expired the request may be someone else's.</summary>
 	public static Task<int> ReleaseAsync(
 		KumoDbContext context,
 		Guid runId,
@@ -115,7 +108,6 @@ internal static class Queue
 					.SetProperty(r => r.Attempts, r => r.Attempts > 0 ? r.Attempts - 1 : 0),
 				cancellationToken);
 
-	/// <summary>Like a retry, but the lease's attempt is given back and a block is counted instead.</summary>
 	public static Task<int> BlockAsync(
 		KumoDbContext context,
 		Guid runId,
@@ -133,7 +125,6 @@ internal static class Queue
 				.SetProperty(r => r.Blocks, r => r.Blocks + 1),
 			cancellationToken);
 
-	/// <summary>Only pending and leased requests can change; finished ones are final.</summary>
 	private static IQueryable<RequestEntity> Active(KumoDbContext context, Guid runId, long requestId)
 		=> context.Requests.Where(r => r.Id == requestId
 			&& r.RunId == runId

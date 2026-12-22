@@ -1,7 +1,6 @@
 namespace Kumo.Fetching;
 
-/// <summary>A downloaded page in a journal: the response without its body, which lives in the raw store.</summary>
-/// <param name="Request">Serialized with <c>RequestSerializer</c>.</param>
+/// <summary>A journaled page; its body lives in the raw store.</summary>
 public sealed record PageRecord(
 	string Url,
 	int StatusCode,

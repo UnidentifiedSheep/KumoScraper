@@ -4,7 +4,6 @@ namespace Kumo.Fetching;
 
 public static class SiteHttpHandler
 {
-	/// <summary>Decompression, redirects and the site's cookie container.</summary>
 	public static SocketsHttpHandler Create(SiteOptions options)
 	{
 		ArgumentNullException.ThrowIfNull(options);

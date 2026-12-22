@@ -3,12 +3,10 @@ using Kumo.Abstractions.Http;
 
 namespace Kumo.Fetching.Verdicts;
 
-/// <summary>Hands an attempt to the handler of its verdict; the handlers come from the container.</summary>
 internal sealed class VerdictDispatcher
 {
 	private readonly FrozenDictionary<ResponseVerdictKind, IVerdictHandler> _handlers;
 
-	/// <exception cref="ArgumentException">A verdict has no handler, or more than one.</exception>
 	public VerdictDispatcher(IEnumerable<IVerdictHandler> handlers)
 	{
 		ArgumentNullException.ThrowIfNull(handlers);

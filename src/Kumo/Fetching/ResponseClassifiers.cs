@@ -3,7 +3,6 @@ namespace Kumo.Fetching;
 
 public static class ResponseClassifiers
 {
-	/// <summary>The site's chain from the container; <see cref="DefaultResponseClassifier"/> when the site set none.</summary>
 	public static IReadOnlyList<IResponseClassifier> Create(IServiceProvider services, SiteOptions site)
 	{
 		ArgumentNullException.ThrowIfNull(services);
@@ -13,11 +12,7 @@ public static class ResponseClassifiers
 		return [.. types.Select(type => SiteComponents.Create<IResponseClassifier>(services, site, type))];
 	}
 
-	/// <summary>
-	/// Each classifier sees the verdict so far and returns it or its own. The chain starts from Accept for a response
-	/// and from Retry for an error, so a chain without the default classifier still retries network errors.
-	/// A classifier that throws fails the request with its error instead of leaving it to come back forever.
-	/// </summary>
+	/// <summary>Starts from Accept for a response, Retry for an error; a throwing classifier fails the request.</summary>
 	public static ResponseVerdict Run(IReadOnlyList<IResponseClassifier> chain, Request request, Response? response, Exception? error)
 	{
 		ArgumentNullException.ThrowIfNull(chain);
@@ -36,7 +31,7 @@ public static class ResponseClassifiers
 			}
 		}
 
-		// There is nothing to store without a response; accepting it would bring the request back forever.
+		// Nothing to store without a response; accepting it would bring the request back forever.
 		return outcome.Verdict.Kind == ResponseVerdictKind.Accept && response is null
 			? ResponseVerdict.Fail($"Accepted without a response: {(error is null ? "no error either" : Describe(error))}")
 			: outcome.Verdict;

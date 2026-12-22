@@ -6,7 +6,6 @@ using Microsoft.EntityFrameworkCore.Storage;
 
 namespace Kumo.Storage.EntityFramework;
 
-/// <summary>Holds the database access from begin to dispose; disposing without commit rolls back.</summary>
 internal sealed class EfKumoTransaction(
 	IDisposable access,
 	KumoDbContext context,
@@ -24,7 +23,7 @@ internal sealed class EfKumoTransaction(
 		ArgumentException.ThrowIfNullOrWhiteSpace(site);
 		ArgumentNullException.ThrowIfNull(requests);
 
-		// Everything that can fail (relative URL, unregistered page type) runs before the first write.
+		// Everything that can fail runs before the first write.
 		var now = time.GetUtcNow();
 		var entities = requests
 			.Select(r => new RequestEntity(
@@ -112,8 +111,7 @@ internal sealed class EfKumoTransaction(
 		}
 	}
 
-	// After a failed commit the transaction may be unusable; its error is the one that matters,
-	// and the database discards the uncommitted work when the transaction is disposed anyway.
+	// After a failed commit its error is the one that matters.
 	private async Task RollbackAsync()
 	{
 		try

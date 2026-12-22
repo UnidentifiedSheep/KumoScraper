@@ -57,7 +57,7 @@ public sealed class SqliteFileTests : IDisposable
 			File.Delete(file);
 	}
 
-	// Linux only: on other systems the check is skipped by returning nothing.
+	// Linux only; elsewhere the check is skipped.
 	private IEnumerable<string> OpenHandles()
 		=> Directory.Exists("/proc/self/fd")
 			? Directory.GetFiles("/proc/self/fd").Where(fd => LinkTarget(fd)?.StartsWith(_path, StringComparison.Ordinal) == true)

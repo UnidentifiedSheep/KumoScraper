@@ -15,11 +15,11 @@ public sealed class ProductPage : HtmlPage
 
 	public int Rating => Document.QuerySelectorAll(".ratings .ws-icon-star").Length;
 
-	/// <summary>Available variants, e.g. HDD sizes; disabled ones are skipped.</summary>
+	/// <summary>Disabled variants are skipped.</summary>
 	public IReadOnlyList<string> Options
 		=> [.. Document.QuerySelectorAll(".swatches button.swatch:not([disabled])").Select(b => b.GetAttribute("value") ?? "")];
 
-	/// <summary>Not shown on the product page; taken from the listing it was found on.</summary>
+	/// <summary>Not on the product page; taken from the listing.</summary>
 	public string? Category => ParentAs<ListingPage>()?.Category;
 
 	private IElement Caption => Document.QuerySelector(".caption")

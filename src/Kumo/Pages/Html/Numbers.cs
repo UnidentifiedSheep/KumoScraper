@@ -3,10 +3,7 @@ using System.Text;
 
 namespace Kumo.Pages.Html;
 
-/// <summary>
-/// The last <c>,</c> or <c>.</c> followed by 1–2 digits is the decimal separator;
-/// other separators, spaces and currency signs are dropped.
-/// </summary>
+/// <summary>The last <c>,</c> or <c>.</c> followed by 1–2 digits is the decimal separator.</summary>
 internal static class Numbers
 {
 	public static bool TryParse(string text, out decimal value)

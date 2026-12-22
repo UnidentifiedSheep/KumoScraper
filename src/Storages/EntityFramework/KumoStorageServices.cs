@@ -7,10 +7,7 @@ namespace Kumo.Storage.EntityFramework;
 
 public static class KumoStorageServices
 {
-	/// <summary>
-	/// Stores on top of a registered <see cref="IDbContextFactory{KumoDbContext}"/> and <see cref="IKumoStorageDialect"/>;
-	/// called by the provider packages. Needs a <c>TypeRegistry</c> in the container.
-	/// </summary>
+	/// <summary>For provider packages; needs a <c>TypeRegistry</c> in the container.</summary>
 	public static IServiceCollection AddKumoEntityFrameworkStores(this IServiceCollection services)
 	{
 		ArgumentNullException.ThrowIfNull(services);
@@ -21,7 +18,7 @@ public static class KumoStorageServices
 		return services;
 	}
 
-	/// <summary>Creates or updates the schema; run once at startup.</summary>
+	/// <summary>Run once at startup.</summary>
 	public static async Task MigrateKumoAsync(this IServiceProvider services, CancellationToken cancellationToken = default)
 	{
 		ArgumentNullException.ThrowIfNull(services);

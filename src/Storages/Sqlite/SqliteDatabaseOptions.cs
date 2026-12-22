@@ -2,7 +2,6 @@ using Microsoft.Data.Sqlite;
 
 namespace Kumo.Storage.Sqlite;
 
-/// <summary>A file (connection string) or an in-memory database (one connection kept open).</summary>
 internal sealed class SqliteDatabaseOptions : IDisposable
 {
 	private SqliteDatabaseOptions(string? connectionString, SqliteConnection? connection)
@@ -11,10 +10,9 @@ internal sealed class SqliteDatabaseOptions : IDisposable
 		Connection = connection;
 	}
 
-	/// <summary>For a file; <c>null</c> in memory.</summary>
 	public string? ConnectionString { get; }
 
-	/// <summary>An in-memory database exists while this connection is open, so all contexts share it.</summary>
+	/// <summary>An in-memory database lives while this connection is open.</summary>
 	public SqliteConnection? Connection { get; }
 
 	public static SqliteDatabaseOptions FromConnectionString(string connectionString)

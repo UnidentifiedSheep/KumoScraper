@@ -19,7 +19,7 @@ internal sealed class SqliteStorageDialect(SqliteDatabaseOptions options) : IKum
 	{
 		ArgumentNullException.ThrowIfNull(context);
 
-		// auto_vacuum only takes effect before the first table exists.
+		// auto_vacuum only applies before the first table exists.
 		await context.Database.ExecuteSqlRawAsync("PRAGMA auto_vacuum = INCREMENTAL;", cancellationToken).ConfigureAwait(false);
 		if (options.ConnectionString is not null)
 			await context.Database.ExecuteSqlRawAsync("PRAGMA journal_mode = WAL;", cancellationToken).ConfigureAwait(false);
@@ -35,7 +35,7 @@ internal sealed class SqliteStorageDialect(SqliteDatabaseOptions options) : IKum
 	{
 		_gate.Dispose();
 
-		// Pooled connections keep the file open (on Windows it cannot be moved or deleted) until cleared.
+		// Pooled connections keep the file open until cleared.
 		if (options.ConnectionString is not null)
 		{
 			using var pooled = new SqliteConnection(options.ConnectionString);

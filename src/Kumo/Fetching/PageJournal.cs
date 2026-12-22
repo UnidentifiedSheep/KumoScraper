@@ -5,7 +5,6 @@ using Kumo.Abstractions.Storage;
 
 namespace Kumo.Fetching;
 
-/// <summary>Pages of a site are journaled per page type, so a processor reads only its own pages.</summary>
 public static class PageJournal
 {
 	public static string StageOf(TypeRegistry types, string site, Type pageType)
@@ -16,7 +15,6 @@ public static class PageJournal
 		return $"{site}:{types.NameOf(pageType)}";
 	}
 
-	/// <summary>Entry type is the page type, payload a <see cref="PageRecord"/>.</summary>
 	public static NewJournalEntry Entry(
 		TypeRegistry types,
 		RequestSerializer requests,

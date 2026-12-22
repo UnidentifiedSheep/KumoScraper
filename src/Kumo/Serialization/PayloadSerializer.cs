@@ -4,7 +4,6 @@ using Kumo.Abstractions.Storage;
 
 namespace Kumo.Serialization;
 
-/// <summary>Journal payloads as JSON, tagged with the registered type name.</summary>
 public sealed class PayloadSerializer(TypeRegistry types, JsonSerializerOptions? options = null)
 {
 	private readonly JsonSerializerOptions _options = options ?? JsonSerializerOptions.Web;

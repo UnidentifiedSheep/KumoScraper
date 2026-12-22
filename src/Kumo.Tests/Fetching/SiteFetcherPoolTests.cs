@@ -77,7 +77,7 @@ public sealed class SiteFetcherPoolTests
 		using var stop = CancellationTokenSource.CreateLinkedTokenSource(Token);
 		var run = bench.Fetcher.RunUntilIdleAsync(bench.RunId, stop.Token);
 
-		// The broken one stays leased until its lease expires, so the run would not end on its own.
+		// The broken one stays leased until its lease expires, so the run would not end by itself.
 		await WaitForAsync(async () => (await bench.CountsAsync()).Done == 3);
 		await stop.CancelAsync();
 		await Assert.ThrowsAnyAsync<OperationCanceledException>(() => run);

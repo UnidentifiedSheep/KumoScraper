@@ -1,13 +1,11 @@
 namespace Kumo.Abstractions.Storage;
 
-/// <summary>Runs, site queues, stage journals and consumer offsets.</summary>
 public interface IKumoStore
 {
 	Task<RunInfo> CreateRunAsync(string pipeline, CancellationToken cancellationToken);
 
 	Task<RunInfo?> GetRunAsync(Guid runId, CancellationToken cancellationToken);
 
-	/// <summary>The latest run of the pipeline that is still <see cref="RunStatus.Running"/>.</summary>
 	Task<RunInfo?> FindUnfinishedRunAsync(string pipeline, CancellationToken cancellationToken);
 
 	/// <summary>Newest first.</summary>
@@ -19,10 +17,7 @@ public interface IKumoStore
 
 	Task DeleteRunAsync(Guid runId, CancellationToken cancellationToken);
 
-	/// <summary>
-	/// Takes due requests by priority, then FIFO. Leased requests return to the queue
-	/// when the lease expires, so a crashed worker loses nothing.
-	/// </summary>
+	/// <summary>By priority, then FIFO; leases that expire come back to the queue.</summary>
 	Task<IReadOnlyList<QueuedRequest>> LeaseAsync(
 		Guid runId,
 		string site,
@@ -32,7 +27,7 @@ public interface IKumoStore
 
 	Task<QueueCounts> CountAsync(Guid runId, string site, CancellationToken cancellationToken);
 
-	/// <summary>Requests in a status, oldest first; e.g. failed ones with their reasons.</summary>
+	/// <summary>Oldest first.</summary>
 	Task<IReadOnlyList<QueuedRequest>> ListRequestsAsync(
 		Guid runId,
 		string site,

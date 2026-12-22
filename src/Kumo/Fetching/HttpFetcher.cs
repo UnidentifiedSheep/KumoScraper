@@ -2,7 +2,6 @@ using Kumo.Abstractions.Http;
 
 namespace Kumo.Fetching;
 
-/// <summary>One attempt over HTTP. The client should come from <see cref="SiteHttpHandler"/> (or a factory using it).</summary>
 public sealed class HttpFetcher(HttpClient client, SiteOptions options, TimeProvider time) : IFetcher
 {
 	public async Task<Response> FetchAsync(Request request, CancellationToken cancellationToken)

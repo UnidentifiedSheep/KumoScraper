@@ -2,10 +2,9 @@ using Kumo.Abstractions.Storage;
 
 namespace Kumo.Storage.EntityFramework.Entities;
 
-/// <summary>A journal entry. Written by <see cref="Journal"/>; never changed afterwards.</summary>
 internal sealed class StageItemEntity
 {
-	/// <summary>A new entry; <see cref="Seq"/> is assigned by <see cref="Journal"/> when it is appended.</summary>
+	/// <summary><see cref="Seq"/> is assigned by <see cref="Journal"/> on append.</summary>
 	public StageItemEntity(Guid runId, string stage, NewJournalEntry entry)
 	{
 		ArgumentException.ThrowIfNullOrWhiteSpace(stage);

@@ -6,7 +6,6 @@ namespace Kumo.Fetching;
 
 public static class KumoFetchingServices
 {
-	/// <summary>What every site's fetching shares: the verdict handlers and their dispatcher.</summary>
 	public static IServiceCollection AddKumoFetching(this IServiceCollection services)
 	{
 		ArgumentNullException.ThrowIfNull(services);

@@ -12,7 +12,6 @@ using Microsoft.Extensions.Time.Testing;
 
 namespace Kumo.Tests.Fetching;
 
-/// <summary>A site fetcher over a fake HTTP handler, SQLite in memory and a fake clock.</summary>
 internal sealed class FetchingBench : IAsyncDisposable
 {
 	public const string Site = "shop";
@@ -93,7 +92,7 @@ internal sealed class FetchingBench : IAsyncDisposable
 	public async Task<QueuedRequest> OnlyRequestAsync(RequestStatus status)
 		=> Assert.Single(await Store.ListRequestsAsync(RunId, Site, status, 10, Token));
 
-	/// <summary>Moves the fake clock until the task finishes, for code that waits on timers.</summary>
+	/// <summary>Moves the fake clock until the task finishes.</summary>
 	public async Task<T> AdvanceUntilAsync<T>(Task<T> task, TimeSpan step)
 	{
 		while (!task.IsCompleted)

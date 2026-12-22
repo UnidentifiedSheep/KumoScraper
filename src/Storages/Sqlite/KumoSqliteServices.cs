@@ -7,16 +7,12 @@ using Microsoft.Extensions.DependencyInjection;
 
 namespace Kumo.Storage.Sqlite;
 
-/// <summary>Run <c>MigrateKumoAsync</c> at startup after any of these.</summary>
+/// <summary>Run <c>MigrateKumoAsync</c> at startup.</summary>
 public static class KumoSqliteServices
 {
 	public const string DefaultConnectionStringName = "Kumo";
 
-	/// <summary>
-	/// Connection string <paramref name="name"/> from <c>ConnectionStrings</c>, e.g. <c>Data Source=kumo.db</c>;
-	/// <c>Data Source=:memory:</c> keeps the database in memory.
-	/// </summary>
-	/// <exception cref="InvalidOperationException">The connection string is missing.</exception>
+	/// <summary>From <c>ConnectionStrings</c>; <c>Data Source=:memory:</c> keeps it in memory.</summary>
 	public static IServiceCollection AddKumoSqlite(
 		this IServiceCollection services,
 		IConfiguration configuration,
@@ -31,14 +27,12 @@ public static class KumoSqliteServices
 		return services.AddKumoSqliteConnectionString(connectionString);
 	}
 
-	/// <summary>Kumo storage in a SQLite file.</summary>
 	public static IServiceCollection AddKumoSqlite(this IServiceCollection services, string path)
 	{
 		ArgumentException.ThrowIfNullOrWhiteSpace(path);
 		return services.AddKumoSqliteConnectionString(new SqliteConnectionStringBuilder { DataSource = path }.ToString());
 	}
 
-	/// <summary>Kumo storage in memory, living as long as the container; for tests and one-off runs.</summary>
 	public static IServiceCollection AddKumoSqliteInMemory(this IServiceCollection services)
 		=> services.AddKumoSqliteConnectionString("Data Source=:memory:");
 
@@ -47,7 +41,6 @@ public static class KumoSqliteServices
 		ArgumentNullException.ThrowIfNull(services);
 		ArgumentException.ThrowIfNullOrWhiteSpace(connectionString);
 
-		// Parse now, so a malformed connection string fails at registration, not at first use.
 		_ = new SqliteConnectionStringBuilder(connectionString);
 
 		services.AddSingleton(_ => SqliteDatabaseOptions.FromConnectionString(connectionString));

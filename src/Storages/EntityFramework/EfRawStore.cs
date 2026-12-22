@@ -4,7 +4,6 @@ using Microsoft.EntityFrameworkCore;
 
 namespace Kumo.Storage.EntityFramework;
 
-/// <summary>Bodies as brotli blobs in the same database.</summary>
 public sealed class EfRawStore(IDbContextFactory<KumoDbContext> contexts, IKumoStorageDialect dialect) : IRawStore
 {
 	public async Task<string> PutAsync(Guid runId, ReadOnlyMemory<byte> body, CancellationToken cancellationToken)

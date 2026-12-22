@@ -183,7 +183,6 @@ public sealed class EfKumoStore(
 			.ConfigureAwait(false) ?? 0,
 			cancellationToken);
 
-	/// <remarks>An unknown run is reported by the database (foreign key) on the first write.</remarks>
 	public async Task<IKumoTransaction> BeginAsync(Guid runId, CancellationToken cancellationToken)
 	{
 		var access = await dialect.AcquireAsync(cancellationToken).ConfigureAwait(false);

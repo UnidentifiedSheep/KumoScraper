@@ -5,7 +5,7 @@ namespace Kumo.Fetching;
 
 public static class RetryAfterHeader
 {
-	/// <summary><c>Retry-After</c> as seconds or as an HTTP date; <c>null</c> when absent or in the past.</summary>
+	/// <summary>Seconds or an HTTP date; <c>null</c> when absent or in the past.</summary>
 	public static TimeSpan? Parse(Response response, DateTimeOffset now)
 	{
 		ArgumentNullException.ThrowIfNull(response);

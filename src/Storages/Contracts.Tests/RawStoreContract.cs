@@ -3,7 +3,7 @@ using Kumo.Abstractions.Storage;
 
 namespace Kumo.Storage.Contracts.Tests;
 
-/// <summary>Behaviour every <see cref="IRawStore"/> must have. Inherit and provide the store.</summary>
+/// <summary>Behaviour every <see cref="IRawStore"/> must have.</summary>
 public abstract class RawStoreContract : IAsyncLifetime
 {
 	protected IRawStore Store { get; private set; } = null!;
@@ -14,7 +14,6 @@ public abstract class RawStoreContract : IAsyncLifetime
 
 	public async ValueTask InitializeAsync() => Store = await CreateStoreAsync();
 
-	/// <summary>Bodies belong to runs, so the store under test needs real ones.</summary>
 	protected abstract Task<Guid> CreateRunAsync();
 
 	public virtual ValueTask DisposeAsync()
