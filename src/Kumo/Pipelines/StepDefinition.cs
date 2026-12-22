@@ -13,6 +13,8 @@ internal abstract record StepDefinition(string Name, StepSource Source, int Pare
 	public virtual Type? ScanRoot => null;
 
 	public abstract StageRole Role { get; }
+
+	public int Parallelism { get; init; } = 1;
 }
 
 /// <summary>Always streaming: its site cannot complete without it.</summary>

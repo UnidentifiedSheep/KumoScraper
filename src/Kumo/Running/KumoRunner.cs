@@ -13,7 +13,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 namespace Kumo.Running;
 
 /// <summary>Runs every site's fetcher and every step's consumer until every stage is complete.</summary>
-internal sealed class KumoRunner(
+internal sealed partial class KumoRunner(
 	IServiceProvider services,
 	KumoPipelines pipelines,
 	IKumoStore store,
@@ -90,7 +90,11 @@ internal sealed class KumoRunner(
 				await ReleaseAllLeasesAsync(run.Id, definition, cancellationToken).ConfigureAwait(false);
 
 			foreach (var step in definition.Steps)
-				consumers.Add(ConsumerFactory.Create(services, step, Context(failures)));
+			{
+				var workers = await PrepareOffsetsAsync(run.Id, step, logging, cancellationToken).ConfigureAwait(false);
+				for (var index = 0; index < workers; index++)
+					consumers.Add(ConsumerFactory.Create(services, step, Context(failures, new Partition(index, workers))));
+			}
 
 			foreach (var site in definition.Sites)
 				fetchers.Add(SiteFetcherFactory.Create(services, definition.Name, site, failures));
@@ -154,7 +158,31 @@ internal sealed class KumoRunner(
 		return (await store.GetRunAsync(run.Id, cancellationToken).ConfigureAwait(false))!;
 	}
 
-	private ConsumerContext Context(FailurePolicy failures)
+	/// <summary>The step's worker count of this run: saved on its first start, so changing it later breaks no offsets.</summary>
+	private async Task<int> PrepareOffsetsAsync(Guid runId, StepDefinition step, ILoggerFactory logging, CancellationToken cancellationToken)
+	{
+		var offsets = await store.GetOffsetsAsync(runId, step.Name, cancellationToken).ConfigureAwait(false);
+		if (offsets.Count > 0)
+		{
+			if (offsets.Count != step.Parallelism)
+				LogParallelismKept(logging.CreateLogger<KumoRunner>(), step.Name, offsets.Count, step.Parallelism);
+
+			return offsets.Count;
+		}
+
+		var transaction = await store.BeginAsync(runId, cancellationToken).ConfigureAwait(false);
+		await using (transaction.ConfigureAwait(false))
+		{
+			for (var index = 0; index < step.Parallelism; index++)
+				await transaction.CommitOffsetAsync(step.Name, index, 0, cancellationToken).ConfigureAwait(false);
+
+			await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
+		}
+
+		return step.Parallelism;
+	}
+
+	private ConsumerContext Context(FailurePolicy failures, Partition partition)
 		=> new(
 			store,
 			types,
@@ -163,7 +191,8 @@ internal sealed class KumoRunner(
 			time,
 			options.PollInterval,
 			services.GetService<ILoggerFactory>() ?? NullLoggerFactory.Instance,
-			failures);
+			failures,
+			partition);
 
 	private async Task EnqueueStartAsync(Guid runId, PipelineDefinition definition, CancellationToken cancellationToken)
 	{
@@ -207,14 +236,14 @@ internal sealed class KumoRunner(
 				changed = true;
 			}
 
-			foreach (var consumer in consumers.Where(c => !stages.IsComplete(StageKey.OfStep(c.Name))))
+			foreach (var step in consumers.GroupBy(c => c.Name).Where(g => !stages.IsComplete(StageKey.OfStep(g.Key))))
 			{
-				// A complete source no longer grows, so one look at the offset is enough.
-				if (!stages.IsComplete(consumer.Definition.Source.Producer)
-					|| !(await consumer.ProgressAsync(runId, cancellationToken).ConfigureAwait(false)).CaughtUp)
+				// A complete source no longer grows, so one look at the offsets is enough.
+				if (!stages.IsComplete(step.First().Definition.Source.Producer)
+					|| !(await ProgressAsync(runId, [.. step], cancellationToken).ConfigureAwait(false)).All(p => p.CaughtUp))
 					continue;
 
-				stages.Complete(StageKey.OfStep(consumer.Name));
+				stages.Complete(StageKey.OfStep(step.Key));
 				changed = true;
 			}
 		}
@@ -284,4 +313,7 @@ internal sealed class KumoRunner(
 			while (leased.Count == 500);
 		}
 	}
+
+	[LoggerMessage(Level = LogLevel.Warning, Message = "Step {Step} keeps {Saved} workers in this run; the new value {Configured} applies from the next run.")]
+	private static partial void LogParallelismKept(ILogger logger, string step, int saved, int configured);
 }

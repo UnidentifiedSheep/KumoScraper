@@ -40,8 +40,8 @@ internal abstract class JournalConsumer : IAsyncDisposable
 		{
 			try
 			{
-				var offset = await Context.Store.GetOffsetAsync(runId, Name, 0, cancellationToken).ConfigureAwait(false);
-				var entries = await Context.Store.ReadAsync(runId, Source, offset, BatchSize, Partition.All, cancellationToken)
+				var offset = await Context.Store.GetOffsetAsync(runId, Name, Context.Partition.Index, cancellationToken).ConfigureAwait(false);
+				var entries = await Context.Store.ReadAsync(runId, Source, offset, BatchSize, Context.Partition, cancellationToken)
 					.ConfigureAwait(false);
 				failedReads = 0;
 
@@ -73,8 +73,9 @@ internal abstract class JournalConsumer : IAsyncDisposable
 
 	public async Task<ConsumerProgress> ProgressAsync(Guid runId, CancellationToken cancellationToken)
 		=> new(
-			await Context.Store.GetOffsetAsync(runId, Name, 0, cancellationToken).ConfigureAwait(false),
-			await Context.Store.LastSeqAsync(runId, Source, cancellationToken).ConfigureAwait(false));
+			await Context.Store.GetOffsetAsync(runId, Name, Context.Partition.Index, cancellationToken).ConfigureAwait(false),
+			await Context.Store.LastSeqAsync(runId, Source, cancellationToken).ConfigureAwait(false),
+			Context.Partition);
 
 	/// <summary>The worker was created for this run, so it is disposed with the consumer.</summary>
 	public void Own(object worker) => _owned = worker;
@@ -101,7 +102,7 @@ internal abstract class JournalConsumer : IAsyncDisposable
 	protected abstract Task ConsumeAsync(Guid runId, JournalEntry entry, CancellationToken cancellationToken);
 
 	protected Task CommitOffsetAsync(IKumoTransaction transaction, JournalEntry entry, CancellationToken cancellationToken)
-		=> transaction.CommitOffsetAsync(Name, 0, entry.Seq, cancellationToken);
+		=> transaction.CommitOffsetAsync(Name, Context.Partition.Index, entry.Seq, cancellationToken);
 
 	protected async Task<TInput> LoadAsync<TInput>(Guid runId, JournalEntry entry, CancellationToken cancellationToken)
 		=> Step.Source.IsPages

@@ -189,6 +189,21 @@ public sealed class PipelineBuilderTests
 	}
 
 	[Fact]
+	public void Parallelism_is_kept_per_step_and_limited()
+	{
+		var pipeline = Build(p =>
+		{
+			var shop = p.Site("shop");
+			shop.Navigate<Links>(o => o.Parallelism(2));
+			shop.Process<TitleProcessor, Title>(o => o.Parallelism(4)).SaveTo<TitleSink>();
+		});
+
+		Assert.Equal([2, 4, 1], pipeline.Steps.Select(s => s.Parallelism));
+		Assert.Throws<ArgumentOutOfRangeException>(() => Build(p => p.Site("shop").Process<TitleProcessor, Title>(o => o.Parallelism(0))));
+		Assert.Throws<ArgumentOutOfRangeException>(() => Build(p => p.Site("shop").Process<TitleProcessor, Title>(o => o.Parallelism(65))));
+	}
+
+	[Fact]
 	public void Registered_types_are_in_the_registry()
 	{
 		var builder = new KumoBuilder().AddPipeline("test", p => p.Site("shop")).RegisterType<Unused>();

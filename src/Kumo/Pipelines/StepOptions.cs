@@ -8,6 +8,8 @@ public sealed class StepOptions
 
 	internal bool IsStreaming { get; private set; }
 
+	internal int Degree { get; private set; } = 1;
+
 	/// <summary>Wins over <c>[KumoStep]</c> and the type name.</summary>
 	public StepOptions Named(string name)
 	{
@@ -28,6 +30,17 @@ public sealed class StepOptions
 	public StepOptions Streaming()
 	{
 		IsStreaming = true;
+		return this;
+	}
+
+	public const int MaxParallelism = 64;
+
+	/// <summary>n workers, each on the entries with <c>seq % n</c> equal to its index; fixed for a run once it starts.</summary>
+	public StepOptions Parallelism(int workers)
+	{
+		ArgumentOutOfRangeException.ThrowIfLessThan(workers, 1);
+		ArgumentOutOfRangeException.ThrowIfGreaterThan(workers, MaxParallelism);
+		Degree = workers;
 		return this;
 	}
 

@@ -357,6 +357,23 @@ public abstract class KumoStoreContract : IAsyncLifetime
 	}
 
 	[Fact]
+	public async Task Offsets_of_a_consumer_are_read_by_partition_at_once()
+	{
+		var run = await Store.CreateRunAsync("shop", Token);
+		Assert.Empty(await Store.GetOffsetsAsync(run.Id, "parser", Token));
+
+		await Do(run.Id, async tx =>
+		{
+			await tx.CommitOffsetAsync("parser", 0, 4, Token);
+			await tx.CommitOffsetAsync("parser", 1, 0, Token);
+			await tx.CommitOffsetAsync("sink", 0, 9, Token);
+		});
+
+		var offsets = await Store.GetOffsetsAsync(run.Id, "parser", Token);
+		Assert.Equal(new Dictionary<int, long> { [0] = 4, [1] = 0 }, offsets);
+	}
+
+	[Fact]
 	public async Task Transaction_applies_everything_on_commit()
 	{
 		var run = await Store.CreateRunAsync("shop", Token);

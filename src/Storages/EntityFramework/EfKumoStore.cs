@@ -183,6 +183,15 @@ public sealed class EfKumoStore(
 			.ConfigureAwait(false) ?? 0,
 			cancellationToken);
 
+	public Task<IReadOnlyDictionary<int, long>> GetOffsetsAsync(Guid runId, string consumer, CancellationToken cancellationToken)
+		=> UseAsync<IReadOnlyDictionary<int, long>>(async context =>
+			await context.StageOffsets
+				.AsNoTracking()
+				.Where(o => o.RunId == runId && o.Consumer == consumer)
+				.ToDictionaryAsync(o => o.Partition, o => o.LastSeq, cancellationToken)
+				.ConfigureAwait(false),
+			cancellationToken);
+
 	public Task<IReadOnlyList<FailureRecord>> ListFailuresAsync(Guid runId, int limit, CancellationToken cancellationToken)
 		=> UseAsync<IReadOnlyList<FailureRecord>>(async context =>
 			[
