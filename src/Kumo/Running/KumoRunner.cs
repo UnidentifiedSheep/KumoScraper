@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using Kumo.Abstractions.Serialization;
 using Kumo.Abstractions.Storage;
 using Kumo.Fetching;
@@ -19,10 +20,53 @@ internal sealed class KumoRunner(
 	KumoOptions options,
 	TimeProvider time) : IKumoRunner
 {
+	private readonly ConcurrentDictionary<Guid, byte> _active = new();
+
 	public async Task<RunInfo> RunAsync(string pipeline, CancellationToken cancellationToken = default)
 	{
 		var definition = pipelines.Get(pipeline);
 		var run = await store.CreateRunAsync(definition.Name, cancellationToken).ConfigureAwait(false);
+		return await ExecuteAsync(definition, run, releaseLeases: false, cancellationToken).ConfigureAwait(false);
+	}
+
+	public Task<RunInfo> ResumeAsync(Guid runId, CancellationToken cancellationToken = default)
+		=> ResumeAsync(runId, new ResumeOptions(), cancellationToken);
+
+	public async Task<RunInfo> ResumeAsync(Guid runId, ResumeOptions options, CancellationToken cancellationToken = default)
+	{
+		ArgumentNullException.ThrowIfNull(options);
+
+		var run = await store.GetRunAsync(runId, cancellationToken).ConfigureAwait(false)
+			?? throw new ArgumentException($"No run {runId}.", nameof(runId));
+		return await ResumeAsync(run, options, cancellationToken).ConfigureAwait(false);
+	}
+
+	public Task<RunInfo> ResumeAsync(string pipeline, CancellationToken cancellationToken = default)
+		=> ResumeAsync(pipeline, new ResumeOptions(), cancellationToken);
+
+	public async Task<RunInfo> ResumeAsync(string pipeline, ResumeOptions options, CancellationToken cancellationToken = default)
+	{
+		ArgumentNullException.ThrowIfNull(options);
+
+		var runs = await store.ListRunsAsync(pipelines.Get(pipeline).Name, cancellationToken).ConfigureAwait(false);
+		var run = runs.Count > 0 ? runs[0] : throw new InvalidOperationException($"Pipeline '{pipeline}' has no runs to resume.");
+		return await ResumeAsync(run, options, cancellationToken).ConfigureAwait(false);
+	}
+
+	private async Task<RunInfo> ResumeAsync(RunInfo run, ResumeOptions options, CancellationToken cancellationToken)
+	{
+		if (run.Status == RunStatus.Completed)
+			throw new InvalidOperationException($"Run {run.Id} is completed; nothing to resume.");
+
+		var definition = pipelines.Get(run.Pipeline);
+		await store.SetRunStatusAsync(run.Id, RunStatus.Running, cancellationToken).ConfigureAwait(false);
+		return await ExecuteAsync(definition, run, options.ReleaseLeases, cancellationToken).ConfigureAwait(false);
+	}
+
+	private async Task<RunInfo> ExecuteAsync(PipelineDefinition definition, RunInfo run, bool releaseLeases, CancellationToken cancellationToken)
+	{
+		if (!_active.TryAdd(run.Id, 0))
+			throw new InvalidOperationException($"Run {run.Id} is already running in this process.");
 
 		using var stop = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
 		var loops = new List<Task>();
@@ -32,7 +76,10 @@ internal sealed class KumoRunner(
 		// Everything after the run exists is inside the try: whatever fails, the run gets a final status.
 		try
 		{
+			// Start requests already queued are skipped by fingerprint, so a resumed run gets only new ones.
 			await EnqueueStartAsync(run.Id, definition, cancellationToken).ConfigureAwait(false);
+			if (releaseLeases)
+				await ReleaseAllLeasesAsync(run.Id, definition, cancellationToken).ConfigureAwait(false);
 
 			foreach (var step in definition.Steps)
 				consumers.Add(ConsumerFactory.Create(services, step, Context()));
@@ -56,12 +103,12 @@ internal sealed class KumoRunner(
 				await Task.Delay(options.PollInterval, time, cancellationToken).ConfigureAwait(false);
 			}
 
-			await StopAsync(stop, loops).ConfigureAwait(false);
+			await StopAsync(stop, loops, fetchers, run.Id).ConfigureAwait(false);
 			await store.SetRunStatusAsync(run.Id, RunStatus.Completed, cancellationToken).ConfigureAwait(false);
 		}
 		catch (Exception e)
 		{
-			await StopAsync(stop, loops).ConfigureAwait(false);
+			await StopAsync(stop, loops, fetchers, run.Id).ConfigureAwait(false);
 			var status = e is OperationCanceledException && cancellationToken.IsCancellationRequested ? RunStatus.Cancelled : RunStatus.Failed;
 			await store.SetRunStatusAsync(run.Id, status, CancellationToken.None).ConfigureAwait(false);
 			throw;
@@ -69,6 +116,7 @@ internal sealed class KumoRunner(
 		finally
 		{
 			await consumers.Concat<object>(fetchers).DisposeAllAsync().ConfigureAwait(false);
+			_active.TryRemove(run.Id, out _);
 		}
 
 		return (await store.GetRunAsync(run.Id, cancellationToken).ConfigureAwait(false))!;
@@ -168,7 +216,7 @@ internal sealed class KumoRunner(
 		return progress;
 	}
 
-	private static async Task StopAsync(CancellationTokenSource stop, IReadOnlyList<Task> loops)
+	private static async Task StopAsync(CancellationTokenSource stop, IReadOnlyList<Task> loops, IReadOnlyList<SiteFetcher> fetchers, Guid runId)
 	{
 		await stop.CancelAsync().ConfigureAwait(false);
 		try
@@ -177,6 +225,30 @@ internal sealed class KumoRunner(
 		}
 		catch (OperationCanceledException)
 		{
+		}
+
+		foreach (var fetcher in fetchers)
+			await fetcher.ReleaseLeasesAsync(runId).ConfigureAwait(false);
+	}
+
+	private async Task ReleaseAllLeasesAsync(Guid runId, PipelineDefinition definition, CancellationToken cancellationToken)
+	{
+		foreach (var site in definition.Sites)
+		{
+			IReadOnlyList<QueuedRequest> leased;
+			do
+			{
+				leased = await store.ListRequestsAsync(runId, site.Name, RequestStatus.Leased, 500, cancellationToken).ConfigureAwait(false);
+				var transaction = await store.BeginAsync(runId, cancellationToken).ConfigureAwait(false);
+				await using (transaction.ConfigureAwait(false))
+				{
+					foreach (var request in leased)
+						await transaction.ReleaseAsync(request.Id, request.LeasedUntil!.Value, cancellationToken).ConfigureAwait(false);
+
+					await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
+				}
+			}
+			while (leased.Count == 500);
 		}
 	}
 }

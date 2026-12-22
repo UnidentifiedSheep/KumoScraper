@@ -306,11 +306,141 @@ public sealed class KumoRunnerTests
 	}
 
 	[Fact]
+	public async Task Cancelled_run_resumes_without_redoing_or_waiting_for_its_leases()
+	{
+		var gate = new TaskCompletionSource();
+		var http = Gated(gate);
+		var sink = new ListSink();
+		await using var provider = await BuildAsync(http, StreamingTitles(http, sink));
+		var runner = provider.GetRequiredService<IKumoRunner>();
+
+		using var cancel = CancellationTokenSource.CreateLinkedTokenSource(Token);
+		var first = runner.RunAsync("test", cancel.Token);
+		await Until(() => sink.Items.Count == 1 && http.CallsTo("https://shop.test/b") == 1);
+		await cancel.CancelAsync();
+		await Assert.ThrowsAnyAsync<OperationCanceledException>(() => first);
+		var runId = (await provider.GetRequiredService<IKumoStore>().ListRunsAsync("test", Token))[0].Id;
+
+		gate.SetResult();
+		var run = await runner.ResumeAsync(runId, Token).WaitAsync(TimeSpan.FromSeconds(10), Token);
+
+		Assert.Equal(RunStatus.Completed, run.Status);
+		Assert.Equal([new Shout("A"), new Shout("B")], sink.Items.OrderBy(i => i.Value));
+		Assert.Equal(1, http.CallsTo("https://shop.test/a"));
+	}
+
+	[Fact]
+	public async Task Resume_after_a_crash_waits_until_the_dead_process_lease_expires()
+	{
+		var fetchedAt = DateTimeOffset.MaxValue;
+		var http = new FakeHttp().On("https://shop.test/a", (request, token) =>
+		{
+			fetchedAt = DateTimeOffset.UtcNow;
+			return Ok("<h1>a</h1>")(request, token);
+		});
+		var sink = new ListSink();
+		await using var provider = await BuildAsync(http, StreamingTitles(http, sink, "https://shop.test/a"));
+		var (runId, leasedUntil) = await CrashedRunAsync(provider, "https://shop.test/a", TimeSpan.FromMilliseconds(500));
+
+		var run = await provider.GetRequiredService<IKumoRunner>().ResumeAsync(runId, Token);
+
+		Assert.Equal(RunStatus.Completed, run.Status);
+		Assert.Equal([new Shout("A")], sink.Items);
+		Assert.True(fetchedAt >= leasedUntil, $"fetched at {fetchedAt:O}, lease until {leasedUntil:O}");
+	}
+
+	[Fact]
+	public async Task Resume_can_release_the_dead_process_leases_at_once()
+	{
+		var http = new FakeHttp().On("https://shop.test/a", Ok("<h1>a</h1>"));
+		var sink = new ListSink();
+		await using var provider = await BuildAsync(http, StreamingTitles(http, sink, "https://shop.test/a"));
+		var (runId, _) = await CrashedRunAsync(provider, "https://shop.test/a", TimeSpan.FromHours(1));
+
+		var run = await provider.GetRequiredService<IKumoRunner>()
+			.ResumeAsync(runId, new ResumeOptions { ReleaseLeases = true }, Token)
+			.WaitAsync(TimeSpan.FromSeconds(10), Token);
+
+		Assert.Equal(RunStatus.Completed, run.Status);
+		Assert.Equal([new Shout("A")], sink.Items);
+	}
+
+	[Fact]
+	public async Task Resume_queues_start_requests_the_run_never_got()
+	{
+		var http = new FakeHttp().On("https://shop.test/a", Ok("<h1>a</h1>"));
+		var sink = new ListSink();
+		await using var provider = await BuildAsync(http, StreamingTitles(http, sink, "https://shop.test/a"));
+		var crashed = await provider.GetRequiredService<IKumoStore>().CreateRunAsync("test", Token);
+
+		var run = await provider.GetRequiredService<IKumoRunner>().ResumeAsync("test", Token);
+
+		Assert.Equal(crashed.Id, run.Id);
+		Assert.Equal(RunStatus.Completed, run.Status);
+		Assert.Equal([new Shout("A")], sink.Items);
+	}
+
+	[Fact]
+	public async Task Completed_unknown_foreign_and_active_runs_do_not_resume()
+	{
+		var gate = new TaskCompletionSource();
+		var http = Gated(gate);
+		await using var provider = await BuildAsync(http, StreamingTitles(http, new ListSink()));
+		var runner = provider.GetRequiredService<IKumoRunner>();
+		var store = provider.GetRequiredService<IKumoStore>();
+
+		await Assert.ThrowsAsync<ArgumentException>(() => runner.ResumeAsync(Guid.NewGuid(), Token));
+		await Assert.ThrowsAsync<InvalidOperationException>(() => runner.ResumeAsync("test", Token));
+		var foreign = await store.CreateRunAsync("ghost", Token);
+		await Assert.ThrowsAsync<ArgumentException>(() => runner.ResumeAsync(foreign.Id, Token));
+
+		var running = runner.RunAsync("test", Token);
+		await Until(() => http.CallsTo("https://shop.test/b") == 1);
+		var active = (await store.ListRunsAsync("test", Token))[0].Id;
+		await Assert.ThrowsAsync<InvalidOperationException>(() => runner.ResumeAsync(active, Token));
+
+		gate.SetResult();
+		var completed = await running;
+		await Assert.ThrowsAsync<InvalidOperationException>(() => runner.ResumeAsync(completed.Id, Token));
+		await Assert.ThrowsAsync<InvalidOperationException>(() => runner.ResumeAsync("test", Token));
+	}
+
+	[Fact]
 	public async Task Unknown_pipeline_throws()
 	{
 		await using var provider = await BuildAsync(new FakeHttp(), p => p.Site(Site));
 
 		await Assert.ThrowsAsync<ArgumentException>(() => provider.GetRequiredService<IKumoRunner>().RunAsync("nope", Token));
+	}
+
+	private static Action<PipelineBuilder> StreamingTitles(FakeHttp http, ListSink sink, params string[] start)
+		=> p => p.Site(Site, s =>
+			{
+				Configure(s, http);
+				if (start.Length == 0)
+					Start(s);
+
+				foreach (var url in start)
+					s.Start<TitlePage>(url);
+			})
+			.Process<TitleProcessor, Title>(o => o.Streaming())
+			.Process<ShoutProcessor, Shout>(o => o.Streaming())
+			.SaveTo(sink, o => o.Streaming());
+
+	// As if a process queued the start request, leased it and died.
+	private static async Task<(Guid RunId, DateTimeOffset LeasedUntil)> CrashedRunAsync(ServiceProvider provider, string url, TimeSpan lease)
+	{
+		var store = provider.GetRequiredService<IKumoStore>();
+		var run = await store.CreateRunAsync("test", Token);
+		var transaction = await store.BeginAsync(run.Id, Token);
+		await using (transaction)
+		{
+			await transaction.EnqueueAsync(Site, [new NewRequest(Kumo.Abstractions.Http.Request.Get<TitlePage>(url))], Token);
+			await transaction.CommitAsync(Token);
+		}
+
+		var leased = Assert.Single(await store.LeaseAsync(run.Id, Site, 10, lease, Token));
+		return (run.Id, leased.LeasedUntil!.Value);
 	}
 
 	private static FakeHttp Gated(TaskCompletionSource gate)
