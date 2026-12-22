@@ -184,6 +184,51 @@ public abstract class KumoStoreContract : IAsyncLifetime
 	}
 
 	[Fact]
+	public async Task Block_waits_like_a_retry_but_does_not_use_up_an_attempt()
+	{
+		var run = await Store.CreateRunAsync("shop", Token);
+		await Enqueue(run.Id, "shop", Get("https://shop.test/1"));
+		var first = Assert.Single(await Store.LeaseAsync(run.Id, "shop", 1, Lease, Token));
+
+		await Do(run.Id, tx => tx.BlockAsync(first.Id, Time.GetUtcNow().AddSeconds(5), "403 rate limit", Token));
+
+		Assert.Empty(await Store.LeaseAsync(run.Id, "shop", 1, Lease, Token));
+		Time.Advance(TimeSpan.FromSeconds(5));
+		var again = Assert.Single(await Store.LeaseAsync(run.Id, "shop", 1, Lease, Token));
+		Assert.Equal(1, again.Attempts);
+		Assert.Equal(1, again.Blocks);
+		Assert.Equal("403 rate limit", again.LastError);
+	}
+
+	[Fact]
+	public async Task Released_lease_is_due_again_without_using_up_an_attempt()
+	{
+		var run = await Store.CreateRunAsync("shop", Token);
+		await Enqueue(run.Id, "shop", Get("https://shop.test/1"));
+		var leased = Assert.Single(await Store.LeaseAsync(run.Id, "shop", 1, Lease, Token));
+
+		await Do(run.Id, tx => tx.ReleaseAsync(leased.Id, leased.LeasedUntil!.Value, Token));
+
+		var again = Assert.Single(await Store.LeaseAsync(run.Id, "shop", 1, Lease, Token));
+		Assert.Equal(1, again.Attempts);
+	}
+
+	[Fact]
+	public async Task Release_of_a_lease_that_was_given_out_again_does_nothing()
+	{
+		var run = await Store.CreateRunAsync("shop", Token);
+		await Enqueue(run.Id, "shop", Get("https://shop.test/1"));
+		var first = Assert.Single(await Store.LeaseAsync(run.Id, "shop", 1, Lease, Token));
+		Time.Advance(Lease);
+		var second = Assert.Single(await Store.LeaseAsync(run.Id, "shop", 1, Lease, Token));
+
+		await Do(run.Id, tx => tx.ReleaseAsync(first.Id, first.LeasedUntil!.Value, Token));
+
+		Assert.Empty(await Store.LeaseAsync(run.Id, "shop", 1, Lease, Token));
+		Assert.Equal(2, second.Attempts);
+	}
+
+	[Fact]
 	public async Task Finished_requests_are_counted_and_never_leased()
 	{
 		var run = await Store.CreateRunAsync("shop", Token);
@@ -207,6 +252,26 @@ public abstract class KumoStoreContract : IAsyncLifetime
 		Assert.Equal(new QueueCounts(1, 0, 1, 1, 1), await Store.CountAsync(run.Id, "shop", Token));
 		Assert.Equal("https://shop.test/4", Assert.Single(await Store.LeaseAsync(run.Id, "shop", 10, Lease, Token)).Request.Url.ToString());
 		Assert.False((await Store.CountAsync(run.Id, "shop", Token)).IsIdle);
+	}
+
+	[Fact]
+	public async Task Requests_are_listed_by_status_with_reasons()
+	{
+		var run = await Store.CreateRunAsync("shop", Token);
+		await Enqueue(run.Id, "shop", Get("https://shop.test/1"), Get("https://shop.test/2"), Get("https://shop.test/3"));
+		var leased = await Store.LeaseAsync(run.Id, "shop", 2, Lease, Token);
+
+		await Do(run.Id, async tx =>
+		{
+			await tx.FailAsync(leased[0].Id, "HTTP 403", Token);
+			await tx.FailAsync(leased[1].Id, "timeout", Token);
+		});
+
+		var failed = await Store.ListRequestsAsync(run.Id, "shop", RequestStatus.Failed, 10, Token);
+		Assert.Equal(["HTTP 403", "timeout"], failed.Select(r => r.LastError));
+		Assert.Equal(["https://shop.test/1", "https://shop.test/2"], failed.Select(r => r.Request.Url.ToString()));
+		Assert.Single(await Store.ListRequestsAsync(run.Id, "shop", RequestStatus.Pending, 10, Token));
+		Assert.Single(await Store.ListRequestsAsync(run.Id, "shop", RequestStatus.Failed, 1, Token));
 	}
 
 	[Fact]

@@ -10,6 +10,7 @@ public abstract class Page : IDisposable
 		DynamicallyAccessedMemberTypes.PublicParameterlessConstructor;
 
 	private Response? _response;
+	private bool _ownsParent;
 
 	public Response Response => _response ?? throw new InvalidOperationException(
 		$"Page '{GetType().Name}' is not initialized. Create pages with Page.Create.");
@@ -23,22 +24,25 @@ public abstract class Page : IDisposable
 
 	public TPage? ParentAs<TPage>() where TPage : Page => Parent as TPage;
 
-	public static TPage Create<TPage>(Response response, Page? parent = null)
+	/// <param name="ownsParent">Dispose the parent together with this page, e.g. when it was loaded just for it.</param>
+	public static TPage Create<TPage>(Response response, Page? parent = null, bool ownsParent = false)
 		where TPage : Page, new()
 	{
 		var page = new TPage();
-		page.Initialize(response, parent);
+		page.Initialize(response, parent, ownsParent);
 		return page;
 	}
 
+	/// <inheritdoc cref="Create{TPage}(Response, Page?, bool)"/>
 	public static Page Create(
 		[DynamicallyAccessedMembers(Ctor)] Type pageType,
 		Response response,
-		Page? parent = null)
+		Page? parent = null,
+		bool ownsParent = false)
 	{
 		EnsurePageType(pageType);
 		var page = (Page)Activator.CreateInstance(pageType)!;
-		page.Initialize(response, parent);
+		page.Initialize(response, parent, ownsParent);
 		return page;
 	}
 
@@ -64,9 +68,11 @@ public abstract class Page : IDisposable
 
 	protected virtual void Dispose(bool disposing)
 	{
+		if (disposing && _ownsParent)
+			Parent?.Dispose();
 	}
 
-	private void Initialize(Response response, Page? parent)
+	private void Initialize(Response response, Page? parent, bool ownsParent)
 	{
 		ArgumentNullException.ThrowIfNull(response);
 
@@ -75,5 +81,6 @@ public abstract class Page : IDisposable
 
 		_response = response;
 		Parent = parent;
+		_ownsParent = ownsParent && parent is not null;
 	}
 }

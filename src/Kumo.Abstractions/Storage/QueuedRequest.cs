@@ -9,6 +9,7 @@ public sealed record QueuedRequest(
 	string Fingerprint,
 	RequestStatus Status,
 	int Attempts,
+	int Blocks,
 	DateTimeOffset NextAttemptAt,
 	DateTimeOffset? LeasedUntil,
 	EntryRef? Parent,

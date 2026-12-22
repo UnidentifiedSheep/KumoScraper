@@ -120,6 +120,29 @@ public sealed class EfKumoStore(
 				Count(RequestStatus.Failed));
 		}, cancellationToken);
 
+	public Task<IReadOnlyList<QueuedRequest>> ListRequestsAsync(
+		Guid runId,
+		string site,
+		RequestStatus status,
+		int limit,
+		CancellationToken cancellationToken)
+	{
+		ArgumentOutOfRangeException.ThrowIfNegativeOrZero(limit);
+
+		return UseAsync<IReadOnlyList<QueuedRequest>>(async context =>
+			[
+				.. (await context.Requests
+					.AsNoTracking()
+					.Where(r => r.RunId == runId && r.Site == site && r.Status == status)
+					.OrderBy(r => r.Id)
+					.Take(limit)
+					.ToListAsync(cancellationToken)
+					.ConfigureAwait(false))
+					.Select(r => r.ToQueued(_requests)),
+			],
+			cancellationToken);
+	}
+
 	public Task<IReadOnlyList<JournalEntry>> ReadAsync(
 		Guid runId,
 		string stage,

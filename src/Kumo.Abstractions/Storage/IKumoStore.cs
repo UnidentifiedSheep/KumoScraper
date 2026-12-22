@@ -32,6 +32,14 @@ public interface IKumoStore
 
 	Task<QueueCounts> CountAsync(Guid runId, string site, CancellationToken cancellationToken);
 
+	/// <summary>Requests in a status, oldest first; e.g. failed ones with their reasons.</summary>
+	Task<IReadOnlyList<QueuedRequest>> ListRequestsAsync(
+		Guid runId,
+		string site,
+		RequestStatus status,
+		int limit,
+		CancellationToken cancellationToken);
+
 	Task<IReadOnlyList<JournalEntry>> ReadAsync(
 		Guid runId,
 		string stage,

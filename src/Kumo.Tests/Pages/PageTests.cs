@@ -26,6 +26,22 @@ public sealed class PageTests
 	}
 
 	[Fact]
+	public void Owned_parent_goes_away_with_the_page_and_a_given_one_does_not()
+	{
+		var owned = Page.FromString<CsvPage>("a", "https://shop.test/1.csv");
+		var given = Page.FromString<CsvPage>("b", "https://shop.test/2.csv");
+		var ownerOfParent = Page.Create<CsvPage>(given.Response, owned, ownsParent: true);
+		var borrower = Page.FromString<CsvPage>("c", "https://shop.test/3.csv", parent: given);
+
+		ownerOfParent.Dispose();
+		borrower.Dispose();
+
+		Assert.Throws<ObjectDisposedException>(() => owned.Document);
+		Assert.Equal(["b"], given.Document);
+		given.Dispose();
+	}
+
+	[Fact]
 	public void Create_rejects_abstract_page_type()
 		=> Assert.Throws<ArgumentException>(
 			() => Page.Create(typeof(Page), Page.FromString<CsvPage>("", "https://shop.test/").Response));

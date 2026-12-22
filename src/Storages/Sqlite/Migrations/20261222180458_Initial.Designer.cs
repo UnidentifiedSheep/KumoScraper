@@ -11,7 +11,7 @@ using Microsoft.EntityFrameworkCore.Storage.ValueConversion;
 namespace Kumo.Storage.Sqlite.Migrations
 {
     [DbContext(typeof(KumoDbContext))]
-    [Migration("20261222160424_Initial")]
+    [Migration("20261222180458_Initial")]
     partial class Initial
     {
         /// <inheritdoc />
@@ -46,6 +46,9 @@ namespace Kumo.Storage.Sqlite.Migrations
                         .HasColumnType("INTEGER");
 
                     b.Property<int>("Attempts")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("Blocks")
                         .HasColumnType("INTEGER");
 
                     b.Property<string>("Fingerprint")

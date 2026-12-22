@@ -53,7 +53,8 @@ Kumo.Storage.Postgres — провайдер Postgres
 | **Processor** | `IProcessor<TIn, TOut>`: страница или record → records. С выходом `Request` — это навигация | Не знает, куда пишется выход |
 | **Sink** | `ISink<T>`: запись в БД, файл, API | — |
 | **Limiter / Proxy / UA** | Точки расширения загрузки, общие по типу (singleton) | — |
-| **ResponseValidator** | Проверка ответа до того, как он станет страницей: вердикт Accept / Retry / Blocked / Reject | Не разбирает DOM |
+| **Fetcher** | Одна попытка загрузки; по умолчанию `HttpFetcher`, заменяется на сайт (`SetFetcher<T>`) | Не повторяет |
+| **Классификаторы** | Цепочка, которая решает, что значит ответ: Accept / Retry / Blocked / Reject / Fail | Не разбирают DOM |
 
 ## Правила
 
@@ -101,18 +102,68 @@ Kumo.Storage.Postgres — провайдер Postgres
   `Resume` использует сохранённое n, новое значение действует со следующего run.
 
 ### Загрузка
+- **Цикл сайта** (`SiteFetcher`): выдача из очереди → лимитер → загрузка → вердикт → тело в raw store
+  и страница в журнал `<site>:<PageType>` (вместе с `Complete` в одной транзакции) — или обратно в очередь.
+  Тело пишется до транзакции: тело без записи удалится вместе с run'ом, запись без тела была бы битой.
+  Если ожидание лимитера съело почти всю аренду, запрос не качается — его получит следующая выдача.
+- **`IFetcher` делает одну попытку**; по умолчанию `HttpFetcher`, свой — `site.SetFetcher<TFetcher>()`
+  (один на сайт). `HttpFetcher` на `HttpClient`: заголовки сайта плюс заголовки запроса
+  (запрос важнее), метод и тело, редиректы (в `Response.Url` — итоговый адрес), распаковка, таймаут,
+  предел размера тела. Сетевые ошибки и таймауты — исключения, любой HTTP-статус — ответ.
+- **Повторы — через очередь**, а не в памяти: `Retry(at)` в хранилище, поэтому они переживают перезапуск
+  и не держат слот загрузки.
+- **Когда повторять и когда сдаваться** решает стратегия сайта (`IRetryStrategy`, `site.SetRetryStrategy<T>()`):
+  время следующей попытки или `null` — сдаться (`Failed` с причиной). По умолчанию
+  `ExponentialRetryStrategy`: backoff 2 с · 2ⁿ⁻¹ до 10 мин с джиттером ±20%, `Retry-After` важнее,
+  сдаётся после `MaxAttempts` (5) для `Retry` и `MaxBlocked` (50) для `Blocked`; наследуется
+  (виртуальные `AfterRetry`, `AfterBlock`, `Jitter`).
+- **Что делать с запросом после вердикта** — по обработчику на вердикт (`Accept` — тело в raw, затем
+  страница в журнал и `Complete`; `Reject`; `Fail`; `Retry` и `Blocked` — через стратегию). Обработчики
+  внутренние: запись страницы в журнал не должна ломаться настройками, всё настраиваемое — в стратегии
+  и классификаторах.
+- **`Blocked` не тратит попытки** (это проблема скорости, а не запроса): хранилище считает блокировки
+  отдельно (`Blocks`), запрос возвращается в очередь через `Retry-After` или backoff.
+- **Цепочка классификаторов** решает, что значит ответ. Если сайт ничего не задал — работает только
+  стандартный `DefaultResponseClassifier` (таблица ниже). Своя цепочка **заменяет** стандартный:
+  `site.UseClassifier<DefaultResponseClassifier>().UseClassifier<ForbiddenIsRateLimit>()` — стандартный
+  явно первым, если нужна его таблица; без него ответ с любым статусом начинает с `Accept`, а сетевая
+  ошибка или таймаут — с `Retry`, так что повторы работают и без стандартного классификатора. Если цепочка
+  всё же вернула `Accept` без ответа, это `Fail` с причиной: сохранить нечего, а иначе запрос возвращался бы вечно.
+  Каждый классификатор получает `FetchOutcome` (запрос, ответ или ошибка, вердикт до него) и возвращает
+  тот же вердикт или свой; классификаторы переиспользуются между сайтами. Своя таблица — наследник
+  `DefaultResponseClassifier` (виртуальные `OnSuccess`, `OnStatus`, `OnException`) в начале цепочки.
+  Классификаторы работают с `Response`, а не с разобранной страницей, чтобы не разбирать её дважды.
+  Упавший классификатор — запрос `Failed` с его ошибкой.
+- **Стандартная таблица:**
+
+  | Что пришло | Вердикт |
+  |---|---|
+  | 2xx | `Accept` |
+  | сетевая ошибка, таймаут, 5xx, 408 | `Retry` (с `Retry-After`, если есть) |
+  | 429 | `Blocked` (+ `Retry-After`): повтор и пауза хоста |
+  | 404, 410 | `Reject`: навсегда, без повторов, страница не сохраняется |
+  | прочие 4xx и 3xx, тело больше предела | `Fail`: навсегда, запрос `Failed` |
+
+- **Вердикты:** `Retry(reason, after)` — временно (техработы, обрезанный HTML); `Blocked(reason)` — повтор
+  и пауза хоста (капча, 403 как ограничение скорости); `Reject(reason)` — soft 404; `Fail(reason)` —
+  постоянная ошибка.
+- **`Set` — замена, `Use` — цепочка.** У сайта один fetcher, один лимитер, одна стратегия повторов,
+  один прокси-провайдер и один провайдер User-Agent (`SetFetcher`, `SetLimiter`, `SetRetryStrategy`,
+  `SetProxyProvider`, `SetUserAgentProvider`); классификаторов — цепочка (`UseClassifier`).
+  Компоненты сайта создаются из DI; если конструктор принимает `SiteOptions`, получает настройки
+  своего сайта.
+- **Лимитер** (`IRequestLimiter`, `site.SetLimiter<T>()`) — singleton по типу, общий для всех сайтов и очередей, которые его указали;
+  обратная связь — `Report(request, verdict)`. По умолчанию `DomainRateLimiter`: на хост — предел
+  параллельности, минимальный интервал между стартами и пауза на `Blocked` (по `Retry-After` или 30 с,
+  удваивается при блокировках подряд до 10 мин, сбрасывается на `Accept`).
+- **Куки:** у каждого сайта свой `CookieContainer` (переживает пересоздание HTTP-обработчиков),
+  отключаются настройкой сайта.
 - **Настройки сайта** общие для всех очередей; **настройки очереди** (`Queue<TPage>(...)`) их уточняют:
   приоритет, `MaxRps`, свой прокси.
-- **Лимитер** — singleton по типу, общий для всех сайтов и очередей, которые его указали.
-  Получает обратную связь через `OnResponse` (429, `Retry-After`). `MaxRps` — дополнительное ограничение.
-  По умолчанию — лимитер по домену на `PartitionedRateLimiter`.
-- **Ретраи** с backoff на таймауты, 5xx и 429.
-- **Валидация ответа** (`IResponseValidator`) ловит «200 OK, но не то» и возвращает вердикт:
-  `Accept`; `Retry(reason, after)` — временно (техработы, обрезанный HTML); `Blocked(reason)` — повтор
-  плюс сигнал лимитеру и прокси притормозить или сменить (капча); `Reject(reason)` — навсегда, страница
-  не сохраняется, запрос помечается отклонённым (soft 404). Валидаторы задаются на сайте или очереди
-  и выполняются цепочкой. Работают с `Response` (статус, заголовки, тело), а не с разобранной страницей,
-  чтобы не разбирать её дважды.
+- **Страницы из журнала** (`PageLoader`): запись журнала (`PageRecord` — ответ без тела + ключ тела + запрос)
+  → тело из raw store → `Page.Create`. Родители загружаются на глубину, которую объявил процессор:
+  `WithParents(n)`, по умолчанию 1 (родитель без своего родителя); разбор документа по-прежнему ленивый.
+- **Упавшие запросы с причинами** читаются из хранилища (`ListRequestsAsync(run, site, status)`).
 
 ### Прочее
 - **Records в журнале:** поля только добавляются и только nullable. Если тип не читается, run падает с понятной ошибкой.
@@ -120,6 +171,9 @@ Kumo.Storage.Postgres — провайдер Postgres
   после сайта — при сборке пайплайна.
 - **Хранение:** `KeepLastRuns`, `KeepFor`, `Pin`.
 - **Логи** через `ILogger`, в конце run — статистика (в том числе по очередям).
+- **Глобальный обработчик исключений** (этап 4): исключение при обработке одного запроса или элемента
+  (ошибка базы, баг в процессоре) не роняет цикл сайта или потребителя — ловится, логируется и передаётся
+  обработчику (`IKumoExceptionHandler`, заменяемый), а запрос вернётся по истечении аренды.
 
 ## Хранение
 
@@ -284,17 +338,24 @@ public class PostgresArticleSink(NpgsqlDataSource db) : ISink<Article>
 public class SiteComLimiter : IRequestLimiter
 {
     public ValueTask<IDisposable> AcquireAsync(Request request, CancellationToken ct) { ... }
-    public void OnResponse(Request request, Response response) { /* 429 → притормозить */ }
+    public void Report(Request request, ResponseVerdict verdict) { /* Blocked → притормозить */ }
 }
 
-public class ShopValidator : IResponseValidator
+// классификатор в цепочке сайта: видит вердикт до него и возвращает его или свой
+public class ForbiddenIsRateLimit : IResponseClassifier
 {
-    public ResponseVerdict Validate(Response response) => response switch
-    {
-        _ when Contains(response, "g-recaptcha")      => ResponseVerdict.Blocked("captcha"),
-        _ when Contains(response, "Товар не найден")  => ResponseVerdict.Reject("soft 404"),
-        _                                             => ResponseVerdict.Accept,
-    };
+    public ResponseVerdict Classify(FetchOutcome o)
+        => o.Response?.StatusCode == 403
+            ? ResponseVerdict.Blocked("403 rate limit") with { RetryAfter = TimeSpan.FromSeconds(5) }
+            : o.Verdict;
+}
+
+public class CaptchaDetector : IResponseClassifier
+{
+    public ResponseVerdict Classify(FetchOutcome o)
+        => o.Verdict.Kind == ResponseVerdictKind.Accept && Contains(o.Response!, "g-recaptcha")
+            ? ResponseVerdict.Blocked("captcha")
+            : o.Verdict;
 }
 
 public class MyProxies : IProxyProvider { ... }
@@ -313,10 +374,12 @@ services.AddKumo(k => k
     {
         var site = p.Site("site", s => s
             .Start<CatalogPage>("https://site.com/catalog")
-            .UseLimiter<SiteComLimiter>()
-            .UseProxyProvider<MyProxies>()
-            .UseUserAgentProvider<MyAgents>()
-            .Validate<ShopValidator>()
+            .SetLimiter<SiteComLimiter>()
+            .SetProxyProvider<MyProxies>()
+            .SetUserAgentProvider<MyAgents>()
+            .UseClassifier<DefaultResponseClassifier>()
+            .UseClassifier<ForbiddenIsRateLimit>()
+            .UseClassifier<CaptchaDetector>()
             .Queue<ProductPage>(q => q.Priority(10).MaxRps(1)));    // карточки — раньше и медленнее
 
         site.Navigate<CatalogLinks>();                              // каталог, пагинация, карточки
@@ -344,7 +407,7 @@ services.AddKumo(k => k
 
         var cards = p.Site("cards", s => s
             .StartFrom(links, l => Request.Get<ProductPage>(l.Url))  // по умолчанию ждёт все ссылки
-            .UseLimiter<SiteComLimiter>());                          // общий лимит с каталогом
+            .SetLimiter<SiteComLimiter>());                          // общий лимит с каталогом
 
         cards.Process<ArticleCardParser, Article>().SaveTo<PostgresArticleSink>();
     }));

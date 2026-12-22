@@ -52,7 +52,11 @@ internal sealed class RequestEntity
 
 	public RequestStatus Status { get; private set; }
 
+	/// <summary>Downloads tried, without the blocked ones.</summary>
 	public int Attempts { get; private set; }
+
+	/// <summary>Times the site blocked or rate-limited this request.</summary>
+	public int Blocks { get; private set; }
 
 	public long NextAttemptAt { get; private set; }
 
@@ -72,6 +76,7 @@ internal sealed class RequestEntity
 			Fingerprint,
 			Status,
 			Attempts,
+			Blocks,
 			Ticks.ToTime(NextAttemptAt),
 			Ticks.ToTime(LeasedUntil),
 			EntryRefs.From(ParentStage, ParentSeq),

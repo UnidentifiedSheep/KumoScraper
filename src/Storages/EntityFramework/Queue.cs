@@ -17,9 +17,9 @@ internal static class Queue
 	public static Task EnqueueAsync(KumoDbContext context, RequestEntity request, CancellationToken cancellationToken)
 		=> context.Database.ExecuteSqlAsync(
 			$"""
-			INSERT INTO "Requests" ("RunId", "Site", "Request", "Fingerprint", "Priority", "Status", "Attempts", "NextAttemptAt", "ParentStage", "ParentSeq")
+			INSERT INTO "Requests" ("RunId", "Site", "Request", "Fingerprint", "Priority", "Status", "Attempts", "Blocks", "NextAttemptAt", "ParentStage", "ParentSeq")
 			VALUES ({request.RunId}, {request.Site}, {request.Request}, {request.Fingerprint}, {request.Priority}, {(int)request.Status},
-				{request.Attempts}, {request.NextAttemptAt}, {request.ParentStage}, {request.ParentSeq})
+				{request.Attempts}, {request.Blocks}, {request.NextAttemptAt}, {request.ParentStage}, {request.ParentSeq})
 			ON CONFLICT ("RunId", "Site", "Fingerprint") DO NOTHING
 			""",
 			cancellationToken);
@@ -97,6 +97,40 @@ internal static class Queue
 				.SetProperty(r => r.NextAttemptAt, at)
 				.SetProperty(r => r.LeasedUntil, (long?)null)
 				.SetProperty(r => r.LastError, reason),
+			cancellationToken);
+
+	/// <summary>Only the lease that was given out: after it expired the request may belong to someone else.</summary>
+	public static Task<int> ReleaseAsync(
+		KumoDbContext context,
+		Guid runId,
+		long requestId,
+		long leasedUntil,
+		CancellationToken cancellationToken)
+		=> context.Requests
+			.Where(r => r.Id == requestId && r.RunId == runId && r.Status == RequestStatus.Leased && r.LeasedUntil == leasedUntil)
+			.ExecuteUpdateAsync(
+				s => s
+					.SetProperty(r => r.Status, RequestStatus.Pending)
+					.SetProperty(r => r.LeasedUntil, (long?)null)
+					.SetProperty(r => r.Attempts, r => r.Attempts > 0 ? r.Attempts - 1 : 0),
+				cancellationToken);
+
+	/// <summary>Like a retry, but the lease's attempt is given back and a block is counted instead.</summary>
+	public static Task<int> BlockAsync(
+		KumoDbContext context,
+		Guid runId,
+		long requestId,
+		long at,
+		string reason,
+		CancellationToken cancellationToken)
+		=> Active(context, runId, requestId).ExecuteUpdateAsync(
+			s => s
+				.SetProperty(r => r.Status, RequestStatus.Pending)
+				.SetProperty(r => r.NextAttemptAt, at)
+				.SetProperty(r => r.LeasedUntil, (long?)null)
+				.SetProperty(r => r.LastError, reason)
+				.SetProperty(r => r.Attempts, r => r.Attempts > 0 ? r.Attempts - 1 : 0)
+				.SetProperty(r => r.Blocks, r => r.Blocks + 1),
 			cancellationToken);
 
 	/// <summary>Only pending and leased requests can change; finished ones are final.</summary>

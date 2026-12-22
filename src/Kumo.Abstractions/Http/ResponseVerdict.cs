@@ -9,4 +9,6 @@ public readonly record struct ResponseVerdict(ResponseVerdictKind Kind, string? 
 	public static ResponseVerdict Blocked(string reason) => new(ResponseVerdictKind.Blocked, reason);
 
 	public static ResponseVerdict Reject(string reason) => new(ResponseVerdictKind.Reject, reason);
+
+	public static ResponseVerdict Fail(string reason) => new(ResponseVerdictKind.Fail, reason);
 }
