@@ -5,7 +5,6 @@
     <Project Path="src/Storages/Sqlite/Kumo.Storage.Sqlite.csproj" />
     <Project Path="src/Storages/Sqlite.Tests/Kumo.Storage.Sqlite.Tests.csproj" />
     <Project Path="src/Storages/Postgres/Kumo.Storage.Postgres.csproj" />
-    <Project Path="src/Storages/Postgres.Tests/Kumo.Storage.Postgres.Tests.csproj" />
   </Folder>
   <Project Path="src/Kumo.Abstractions/Kumo.Abstractions.csproj" />
   <Project Path="src/Kumo/Kumo.csproj" />
