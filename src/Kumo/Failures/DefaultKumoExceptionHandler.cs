@@ -1,5 +1,6 @@
 using Kumo.Abstractions.Failures;
 using Kumo.Abstractions.Http;
+using Kumo.Abstractions.Pages;
 using Kumo.Abstractions.Serialization;
 
 namespace Kumo.Failures;
@@ -23,6 +24,8 @@ public sealed class DefaultKumoExceptionHandler(DefaultKumoExceptionHandlerOptio
 			_ when failure.Exception is JournalFormatException => FailureDecision.Stop,
 			// Every request would fail the same way until the proxies are fixed.
 			_ when failure.Exception is NoLiveProxyException => FailureDecision.Stop,
+			// The body was never stored, so no retry brings it back; the direct sink already has the page.
+			_ when failure.Exception is BodyNotStoredException => FailureDecision.Skip,
 			// Losing an item silently is worse than stopping a run that can be resumed.
 			FailureKind.Entry when failure.Role == StageRole.Sink => failure.Attempt <= _options.SinkRetries
 				? FailureDecision.Retry(Backoff(_options.SinkFirstDelay, failure.Attempt, TimeSpan.MaxValue))

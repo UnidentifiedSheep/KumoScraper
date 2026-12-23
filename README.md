@@ -502,6 +502,24 @@ site.SaveTo<ImagePage, MyImageSink>();      // your own ISink<ImagePage> gets th
 
 `BodyFilesSink` writes each body into its own file, whole or not at all; a name may not lead out of the
 directory.
+
+Such a sink still reads the bodies from Kumo's store, so every image is kept twice: in the database and in
+your files. With `Direct()` the fetcher hands each page straight to the sink and its body is never stored:
+
+```csharp
+site.SaveTo(new BodyFilesSink<ImagePage>("output/images", page => $"{page.Meta["sku"]}.jpg"),
+    o => o.Direct().Parallelism(4));
+```
+
+- The journal keeps what was fetched without the body (URL, status, headers, request), so statistics still
+  count the pages; these pages cannot be reprocessed.
+- No other step may read them: a navigator, processor or plain sink on the same pages fails the build.
+- Pages come one by one as they are fetched, so `Batch` and `Waiting` do not apply. `Parallelism(n)` is how
+  many writes go at once (1 by default; `SaveTo<TPage, TSink>` gets a sink per writer); `WithParents(n)` works.
+- Still at-least-once: a request completes only after the write, so after a crash the page is fetched and
+  written again. `ItemOrigin` is the site and the request id here, the same after a refetch.
+- A failed write is decided like any sink's (by default retried, then the run stops); a retry fetches the
+  page again, as its body is kept nowhere, and a skip fails the request.
 Your own sink gets batches; `ItemSink<T>` is there for one item at a time:
 
 ```csharp

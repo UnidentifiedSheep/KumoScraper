@@ -2,6 +2,7 @@ using Kumo.Abstractions.Http;
 using Kumo.Abstractions.Storage;
 using Kumo.Failures;
 using Kumo.Fetching.Verdicts;
+using Kumo.Pipelines;
 using Kumo.Rotation;
 using Kumo.Running;
 using Microsoft.Extensions.DependencyInjection;
@@ -15,10 +16,12 @@ internal static class SiteFetcherFactory
 	public static string HttpClientName(string pipeline, SiteOptions site) => $"kumo:{pipeline}:{site.Name}";
 
 	/// <summary>The fetcher's components come from its own DI scope, disposed with it; proxy and user agent lists load here.</summary>
+	/// <param name="direct">Steps of the pipeline; those that are direct sinks of this site get its pages.</param>
 	public static async Task<SiteFetcher> CreateAsync(
 		IServiceProvider root,
 		string pipeline,
 		SiteOptions site,
+		IEnumerable<StepDefinition> direct,
 		FailurePolicy failures,
 		CancellationToken cancellationToken)
 	{
@@ -30,6 +33,7 @@ internal static class SiteFetcherFactory
 		IProxyProvider? proxies = null;
 		IProxyChecker? checker = null;
 		IUserAgentProvider? agents = null;
+		DirectSinks? sinks = null;
 		try
 		{
 			var services = scope.ServiceProvider;
@@ -53,12 +57,13 @@ internal static class SiteFetcherFactory
 				await agents.InitializeAsync(cancellationToken).ConfigureAwait(false);
 			}
 
-			return Create(services, pipeline, site, failures, scope, proxies, checker, agents);
+			sinks = await DirectSinks.CreateAsync(root, direct.Where(s => s.Direct && s.Source.Site == site.Name)).ConfigureAwait(false);
+			return Create(services, pipeline, site, failures, scope, proxies, checker, agents, sinks);
 		}
 		catch
 		{
 			// The provider first: it stops its checks before the checker goes.
-			await new object?[] { proxies, checker, agents }.OfType<object>().DisposeAllAsync().ConfigureAwait(false);
+			await new object?[] { proxies, checker, agents, sinks }.OfType<object>().DisposeAllAsync().ConfigureAwait(false);
 			await scope.DisposeAsync().ConfigureAwait(false);
 			throw;
 		}
@@ -72,7 +77,8 @@ internal static class SiteFetcherFactory
 		AsyncServiceScope scope,
 		IProxyProvider? proxies,
 		IProxyChecker? checker,
-		IUserAgentProvider? agents)
+		IUserAgentProvider? agents,
+		DirectSinks sinks)
 	{
 		var time = services.GetRequiredService<TimeProvider>();
 		var fetcher = site.Fetcher == typeof(HttpFetcher)
@@ -95,11 +101,12 @@ internal static class SiteFetcherFactory
 			services.GetRequiredService<IKumoStore>(),
 			time,
 			(services.GetService<ILoggerFactory>() ?? NullLoggerFactory.Instance).CreateLogger<SiteFetcher>(),
-			[fetcher, .. classifiers, retries, limiter, .. new object?[] { proxies, checker, agents }.OfType<object>(), scope],
+			[fetcher, .. classifiers, retries, limiter, .. new object?[] { proxies, checker, agents }.OfType<object>(), sinks, scope],
 			failures,
 			proxies,
 			agents,
-			Workers(site, defaults));
+			Workers(site, defaults),
+			sinks);
 	}
 
 	/// <summary>With a slow pace a leased request waits for those before it; workers beyond what fits into a lease would lose theirs.</summary>

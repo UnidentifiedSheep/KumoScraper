@@ -215,6 +215,35 @@ public sealed class PipelineBuilderTests
 	}
 
 	[Fact]
+	public void Direct_is_for_sinks_of_pages_that_take_them_one_by_one()
+	{
+		var step = Assert.IsType<SinkStep>(Assert.Single(Build(p => p.Site("shop").SaveTo<TitlePage, TitlePageSink>(o => o.Direct().Parallelism(2))).Steps));
+
+		Assert.Equal((true, true, 2), (step.Direct, step.Streaming, step.Parallelism));
+		Assert.Throws<ArgumentException>(() => Build(p => p.Site("shop").SaveTo<TitlePage, TitlePageSink>(o => o.Direct().Batch(5))));
+		Assert.Throws<ArgumentException>(() => Build(p => p.Site("shop").SaveTo<TitlePage, TitlePageSink>(o => o.Direct().Waiting())));
+		Assert.Throws<ArgumentException>(() => Build(p => p.Site("shop").Navigate<Links>(o => o.Direct())));
+		Assert.Throws<ArgumentException>(() => Build(p => p.Site("shop").Process<TitleProcessor, Title>(o => o.Direct())));
+		Assert.Throws<ArgumentException>(() => Build(p => p.Site("shop").Process<TitleProcessor, Title>().SaveTo<TitleSink>(o => o.Direct())));
+	}
+
+	[Fact]
+	public void Pages_that_go_to_a_direct_sink_have_no_other_reader()
+	{
+		var error = Assert.Throws<InvalidOperationException>(() => Build(p =>
+		{
+			var shop = p.Site("shop");
+			shop.Process<TitleProcessor, Title>();
+			shop.SaveTo<TitlePage, TitlePageSink>(o => o.Direct());
+		}));
+
+		Assert.Contains("'TitleProcessor' reads TitlePage", error.Message, StringComparison.Ordinal);
+		Assert.Equal(2, Build(p => p.Site("shop")
+			.SaveTo<TitlePage, TitlePageSink>(o => o.Direct())
+			.SaveTo<TitlePage, TitlePageSink>(o => o.Direct().Named("copy"))).Steps.Count);
+	}
+
+	[Fact]
 	public void A_pipeline_can_stream_by_default_and_a_step_can_still_wait()
 	{
 		var pipeline = Build(p =>
@@ -399,6 +428,11 @@ public sealed class PipelineBuilderTests
 	public sealed class TitleSink : ItemSink<Title>
 	{
 		protected override ValueTask WriteAsync(Title item, ItemOrigin origin, CancellationToken cancellationToken) => ValueTask.CompletedTask;
+	}
+
+	public sealed class TitlePageSink : ItemSink<TitlePage>
+	{
+		protected override ValueTask WriteAsync(TitlePage item, ItemOrigin origin, CancellationToken cancellationToken) => ValueTask.CompletedTask;
 	}
 
 	public sealed class OnlyRequestedPage : HtmlPage;

@@ -28,7 +28,7 @@ public sealed class SiteBuilder
 		var options = StepOptions.Of(configure);
 		var source = StepSource.Pages(Options.Name, page);
 		var name = options.NameOr(typeof(TNavigator));
-		options.EnsureNoBatch(name);
+		options.EnsureNotSink(name);
 		_pipeline.Add(new NavigateStep(name, source, options.DepthFor(name, source, 0), typeof(TNavigator))
 		{
 			Parallelism = options.Degree,
@@ -54,7 +54,7 @@ public sealed class SiteBuilder
 		return AddFeed(source, requests, requests, configure);
 	}
 
-	/// <summary>Pages of this site straight into a sink, bodies and all: nothing is copied into a journal.</summary>
+	/// <summary>Pages of this site into a sink, bodies and all, with nothing copied into a journal; with <c>Direct()</c> their bodies are not stored at all.</summary>
 	public SiteBuilder SaveTo<TPage>(ISink<TPage> sink, Action<StepOptions>? configure = null)
 		where TPage : Page
 	{
@@ -108,10 +108,14 @@ public sealed class SiteBuilder
 	private SiteBuilder AddPageSink<TPage>(string name, StepOptions options, Func<IServiceProvider, object> create, bool ownsSink)
 	{
 		var source = StepSource.Pages(Options.Name, typeof(TPage));
-		_pipeline.Add(new SinkStep(name, source, options.DepthFor(name, source, 0), options.StreamsIn(_pipeline), create, ownsSink)
+		if (options.IsDirect)
+			options.EnsureFitsDirect(name);
+
+		_pipeline.Add(new SinkStep(name, source, options.DepthFor(name, source, 0), options.IsDirect || options.StreamsIn(_pipeline), create, ownsSink)
 		{
 			Parallelism = options.Degree,
-			BatchSize = options.BatchSize ?? SinkStep.DefaultPageBatchSize,
+			BatchSize = options.IsDirect ? 1 : options.BatchSize ?? SinkStep.DefaultPageBatchSize,
+			Direct = options.IsDirect,
 		});
 		return this;
 	}
@@ -130,7 +134,7 @@ public sealed class SiteBuilder
 		var from = StepSource.Output(source.Step, typeof(T));
 		var name = options.Name ?? $"{Options.Name}<-{source.Step}";
 		options.DepthFor(name, from, 0);
-		options.EnsureNoBatch(name);
+		options.EnsureNotSink(name);
 		_pipeline.Add(new FeedStep(
 			name,
 			from,
@@ -166,7 +170,7 @@ public sealed class SiteBuilder
 		Func<IServiceProvider, object> create)
 	{
 		var source = StepSource.Pages(Options.Name, page);
-		options.EnsureNoBatch(name);
+		options.EnsureNotSink(name);
 		_pipeline.Add(new ProcessStep(name, source, options.DepthFor(name, source, 1), options.StreamsIn(_pipeline), declarer, create, typeof(TOutput))
 		{
 			Parallelism = options.Degree,

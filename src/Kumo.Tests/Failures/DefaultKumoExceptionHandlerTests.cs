@@ -1,5 +1,6 @@
 using Kumo.Abstractions.Failures;
 using Kumo.Abstractions.Http;
+using Kumo.Abstractions.Pages;
 using Kumo.Abstractions.Serialization;
 using Kumo.Failures;
 
@@ -72,6 +73,14 @@ public sealed class DefaultKumoExceptionHandlerTests
 			FailureDecision.Stop,
 			await Handler.HandleAsync(
 				new KumoFailure(FailureKind.Request, StageRole.Site, Guid.NewGuid(), "test", "shop", new NoLiveProxyException("shop", 3), 1),
+				TestContext.Current.CancellationToken));
+
+	[Fact]
+	public async Task A_page_whose_body_was_not_stored_is_skipped_even_by_a_sink()
+		=> Assert.Equal(
+			FailureDecision.Skip,
+			await Handler.HandleAsync(
+				new KumoFailure(FailureKind.Entry, StageRole.Sink, Guid.NewGuid(), "test", "images", new BodyNotStoredException("ImagePage", 7), 1),
 				TestContext.Current.CancellationToken));
 
 	private static async Task<FailureDecision> DecideAsync(FailureKind kind, StageRole role, int attempt)

@@ -14,7 +14,8 @@ internal sealed class FetchAttempt(
 	IKumoStore store,
 	TimeProvider time,
 	IProxyProvider? proxies = null,
-	IUserAgentProvider? agents = null)
+	IUserAgentProvider? agents = null,
+	DirectSinks? direct = null)
 {
 	public async Task RunAsync(Guid runId, QueuedRequest queued, CancellationToken cancellationToken)
 	{
@@ -51,6 +52,6 @@ internal sealed class FetchAttempt(
 		if (proxy is not null)
 			proxies!.Report(proxy, new FetchOutcome(queued.Request, response, error, verdict));
 
-		await verdicts.HandleAsync(new Attempt(runId, queued, response, verdict, retries), cancellationToken).ConfigureAwait(false);
+		await verdicts.HandleAsync(new Attempt(runId, queued, response, verdict, retries, direct), cancellationToken).ConfigureAwait(false);
 	}
 }

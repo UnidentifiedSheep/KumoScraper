@@ -57,6 +57,13 @@ public sealed class PipelineBuilder
 			throw new InvalidOperationException(
 				$"Pipeline '{Name}' has steps with the same name: {string.Join(", ", duplicates)}; use Named.");
 
+		foreach (var direct in _steps.Where(s => s.Direct))
+		{
+			if (_steps.Find(s => !s.Direct && s.Source == direct.Source) is { } reader)
+				throw new InvalidOperationException(
+					$"Step '{reader.Name}' reads {direct.Source.Type.Name} of site '{direct.Source.Site}', but those pages go to the direct sink '{direct.Name}' and their bodies are not stored.");
+		}
+
 		StageGraph.EnsureNoCycles(Name, _steps);
 		return new PipelinePlan(Name, _sites, _steps, _retention);
 	}

@@ -18,6 +18,9 @@ internal abstract record StepDefinition(string Name, StepSource Source, int Pare
 	public virtual bool MakesRequests => false;
 
 	public int Parallelism { get; init; } = 1;
+
+	/// <summary>Fed by its site's fetcher instead of a journal: it has no consumer and completes with the site.</summary>
+	public bool Direct { get; init; }
 }
 
 /// <summary>Always streaming: its site cannot complete without it.</summary>

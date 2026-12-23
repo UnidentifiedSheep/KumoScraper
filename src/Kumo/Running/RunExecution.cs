@@ -84,7 +84,8 @@ internal sealed partial class RunExecution
 		if (_mode.ReleaseLeases)
 			await ReleaseAllLeasesAsync(cancellationToken).ConfigureAwait(false);
 
-		foreach (var step in _plan.Steps.Where(s => !_mode.Offline || !s.MakesRequests))
+		// Direct sinks have no journal to read: their site's fetcher feeds them.
+		foreach (var step in _plan.Steps.Where(s => !s.Direct && (!_mode.Offline || !s.MakesRequests)))
 		{
 			var workers = await PrepareOffsetsAsync(step, cancellationToken).ConfigureAwait(false);
 			for (var index = 0; index < workers; index++)
@@ -97,7 +98,7 @@ internal sealed partial class RunExecution
 		if (!_mode.Offline)
 		{
 			foreach (var site in _plan.Sites)
-				_fetchers.Add(await SiteFetcherFactory.CreateAsync(_services.Services, _plan.Name, site, _failures, cancellationToken).ConfigureAwait(false));
+				_fetchers.Add(await SiteFetcherFactory.CreateAsync(_services.Services, _plan.Name, site, _plan.Steps, _failures, cancellationToken).ConfigureAwait(false));
 		}
 
 		var stages = new StageTracker(_plan);
@@ -108,7 +109,7 @@ internal sealed partial class RunExecution
 			foreach (var site in _plan.Sites)
 				stages.Complete(StageKey.OfSite(site.Name));
 
-			foreach (var step in _plan.Steps.Where(s => s.MakesRequests))
+			foreach (var step in _plan.Steps.Where(s => s.MakesRequests || s.Direct))
 				stages.Complete(StageKey.OfStep(step.Name));
 		}
 
@@ -163,8 +164,9 @@ internal sealed partial class RunExecution
 	// Once per sink instance: the workers of a sink given as one instance share it.
 	private async Task CompleteSinksAsync(CancellationToken cancellationToken)
 	{
-		foreach (var consumer in _consumers.OfType<ICompletingConsumer>().DistinctBy(c => c.Sink, ReferenceEqualityComparer.Instance))
-			await consumer.CompleteAsync(_run.Id, cancellationToken).ConfigureAwait(false);
+		var sinks = _consumers.OfType<ICompletingConsumer>().Concat(_fetchers.SelectMany(f => f.Direct.Writers));
+		foreach (var sink in sinks.DistinctBy(c => c.Sink, ReferenceEqualityComparer.Instance))
+			await sink.CompleteAsync(_run.Id, cancellationToken).ConfigureAwait(false);
 	}
 
 	private async Task ReportProgressAsync(Progress progress)

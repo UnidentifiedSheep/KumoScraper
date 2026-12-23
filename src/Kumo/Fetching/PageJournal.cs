@@ -19,7 +19,7 @@ public static class PageJournal
 		TypeRegistry types,
 		RequestSerializer requests,
 		Response response,
-		string rawKey,
+		string? rawKey,
 		EntryRef? parent)
 	{
 		ArgumentNullException.ThrowIfNull(types);

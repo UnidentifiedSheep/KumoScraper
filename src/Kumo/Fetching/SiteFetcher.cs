@@ -38,7 +38,8 @@ internal sealed partial class SiteFetcher : IAsyncDisposable
 		FailurePolicy? failures = null,
 		IProxyProvider? proxies = null,
 		IUserAgentProvider? agents = null,
-		int? workers = null)
+		int? workers = null,
+		DirectSinks? direct = null)
 	{
 		ArgumentNullException.ThrowIfNull(site);
 
@@ -48,9 +49,13 @@ internal sealed partial class SiteFetcher : IAsyncDisposable
 		_owned = owned ?? [];
 		_time = time;
 		_failures = failures ?? new FailurePolicy(new DefaultKumoExceptionHandler(), store, "", _logger);
-		_attempt = new FetchAttempt(site, fetcher, classifiers, limiter, retries, verdicts, store, time, proxies, agents);
+		Direct = direct ?? DirectSinks.None;
+		_attempt = new FetchAttempt(site, fetcher, classifiers, limiter, retries, verdicts, store, time, proxies, agents, Direct);
 		_pool = new WorkerPool<QueuedRequest>(workers ?? site.Workers, site.PollInterval, time);
 	}
+
+	/// <summary>Sinks its pages go straight into; they complete with the run.</summary>
+	public DirectSinks Direct { get; }
 
 	public Task RunUntilIdleAsync(Guid runId, CancellationToken cancellationToken)
 		=> _pool.RunAsync(
@@ -147,21 +152,19 @@ internal sealed partial class SiteFetcher : IAsyncDisposable
 	// On stop the lease stays ours and is released when the runner stops the fetcher.
 	private async Task HandleFailedAttemptAsync(Guid runId, QueuedRequest request, Exception exception)
 	{
+		// A direct sink's failure is decided as the sink's; a retry fetches the page again, as its body is kept nowhere.
+		var (kind, role, stage, error) = exception is DirectSinkException { InnerException: { } inner } sink
+			? (FailureKind.Entry, StageRole.Sink, sink.Step, inner)
+			: (FailureKind.Request, StageRole.Site, _site.Name, exception);
+
 		// Errors are counted apart from HTTP attempts: a storage blink is not the site's fault.
-		var decision = await _failures.DecideAsync(
-				FailureKind.Request,
-				StageRole.Site,
-				_site.Name,
-				runId,
-				exception,
-				request.Errors + 1,
-				request: request)
+		var decision = await _failures.DecideAsync(kind, role, stage, runId, error, request.Errors + 1, request: request)
 			.ConfigureAwait(false);
 		if (decision.Action == FailureAction.Stop)
 			return;
 
 		_leased.TryRemove(request.Id, out _);
-		var reason = FailurePolicy.Describe(exception);
+		var reason = FailurePolicy.Describe(error);
 		try
 		{
 			await _store.RunAsync(
@@ -175,7 +178,7 @@ internal sealed partial class SiteFetcher : IAsyncDisposable
 						}
 
 						await tx.FailAsync(request.Id, reason, CancellationToken.None).ConfigureAwait(false);
-						await tx.RecordFailureAsync(new NewFailure(FailureKind.Request, FailureAction.Skip, _site.Name, reason, RequestId: request.Id), CancellationToken.None)
+						await tx.RecordFailureAsync(new NewFailure(kind, FailureAction.Skip, stage, reason, RequestId: request.Id), CancellationToken.None)
 							.ConfigureAwait(false);
 					},
 					CancellationToken.None)

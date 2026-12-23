@@ -14,6 +14,8 @@ public sealed class StepOptions
 
 	internal int? BatchSize { get; private set; }
 
+	internal bool IsDirect { get; private set; }
+
 	/// <summary>Wins over <c>[KumoStep]</c> and the type name.</summary>
 	public StepOptions Named(string name)
 	{
@@ -44,7 +46,7 @@ public sealed class StepOptions
 		return this;
 	}
 
-	/// <summary>n workers, each on the entries with <c>seq % n</c> equal to its index; fixed for a run once it starts.</summary>
+	/// <summary>n workers, each on the entries with <c>seq % n</c> equal to its index, fixed for a run once it starts; a direct sink makes up to n writes at once.</summary>
 	public StepOptions Parallelism(int workers)
 	{
 		ArgumentOutOfRangeException.ThrowIfLessThan(workers, 1);
@@ -58,6 +60,13 @@ public sealed class StepOptions
 	{
 		ArgumentOutOfRangeException.ThrowIfLessThan(items, 1);
 		BatchSize = items;
+		return this;
+	}
+
+	/// <summary>Page sinks only: pages go from the fetcher straight into the sink and their bodies are never stored, so no other step may read them.</summary>
+	public StepOptions Direct()
+	{
+		IsDirect = true;
 		return this;
 	}
 
@@ -82,10 +91,27 @@ public sealed class StepOptions
 			: throw new ArgumentException($"WithParents applies to steps that read pages; '{step}' reads {source.Type.Name}.");
 	}
 
-	internal void EnsureNoBatch(string step)
+	internal void EnsureNotSink(string step)
 	{
 		if (BatchSize is not null)
 			throw new ArgumentException($"Batch applies to sinks; '{step}' is not one.");
+
+		EnsureNotDirect(step);
+	}
+
+	internal void EnsureNotDirect(string step)
+	{
+		if (IsDirect)
+			throw new ArgumentException($"Direct applies to sinks of pages; '{step}' is not one.");
+	}
+
+	internal void EnsureFitsDirect(string step)
+	{
+		if (BatchSize is not null)
+			throw new ArgumentException($"Direct sink '{step}' takes pages one by one; Batch does not apply.");
+
+		if (_streaming == false)
+			throw new ArgumentException($"Direct sink '{step}' takes pages as they are fetched; Waiting does not apply.");
 	}
 
 	internal void EnsureNoName(string name)

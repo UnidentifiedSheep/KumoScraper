@@ -1,11 +1,17 @@
 using Kumo.Abstractions.Failures;
+using Kumo.Abstractions.Serialization;
 using Kumo.Abstractions.Storage;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 
 namespace Kumo.Running;
 
-internal sealed partial class RunStatistics(KumoPipelines pipelines, IKumoStore store, TimeProvider time, ILogger<RunStatistics>? logger = null)
+internal sealed partial class RunStatistics(
+	KumoPipelines pipelines,
+	IKumoStore store,
+	TypeRegistry types,
+	TimeProvider time,
+	ILogger<RunStatistics>? logger = null)
 {
 	private readonly ILogger _logger = logger ?? NullLogger<RunStatistics>.Instance;
 
@@ -25,8 +31,11 @@ internal sealed partial class RunStatistics(KumoPipelines pipelines, IKumoStore 
 		{
 			long? output = step is Pipelines.ProcessStep ? await store.LastSeqAsync(runId, step.Name, cancellationToken).ConfigureAwait(false) : null;
 			var skipped = failures.Where(f => f.Stage == step.Name && f.Kind == FailureKind.Entry && f.Action == FailureAction.Skip).Sum(f => f.Count);
-			var offsets = await store.GetOffsetsAsync(runId, step.Name, cancellationToken).ConfigureAwait(false);
-			steps.Add(new StepStats(step.Name, step.Role, output, Read(offsets), skipped));
+			// A direct sink reads no journal; each page it wrote got an entry in its site's journal.
+			var read = step.Direct
+				? await store.LastSeqAsync(runId, step.Source.Stage(types), cancellationToken).ConfigureAwait(false) + skipped
+				: Read(await store.GetOffsetsAsync(runId, step.Name, cancellationToken).ConfigureAwait(false));
+			steps.Add(new StepStats(step.Name, step.Role, output, read, skipped));
 		}
 
 		var duration = (run.FinishedAt ?? time.GetUtcNow()) - run.StartedAt;

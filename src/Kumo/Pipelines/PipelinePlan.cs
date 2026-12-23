@@ -15,6 +15,9 @@ internal sealed record PipelinePlan(
 			?? throw new ArgumentException(
 				$"Pipeline '{Name}' has no step '{step}'; there are: {string.Join(", ", Steps.Select(s => s.Name))}.",
 				nameof(step));
+		if (start.Direct)
+			throw new ArgumentException($"Step '{step}' takes pages straight from the fetcher; nothing of it is stored to reprocess.", nameof(step));
+
 		if (start.MakesRequests)
 			throw new ArgumentException($"Step '{step}' makes requests; reprocessing runs without the network.", nameof(step));
 

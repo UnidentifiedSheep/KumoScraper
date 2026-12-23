@@ -30,9 +30,10 @@ internal sealed class StageCompletion(
 				if (!await IsSiteQuietAsync(site.Name, navigators, cancellationToken).ConfigureAwait(false))
 					continue;
 
+				// An idle queue has no page left in a direct sink: a request completes only after the write.
 				stages.Complete(StageKey.OfSite(site.Name));
-				foreach (var navigator in navigators)
-					stages.Complete(StageKey.OfStep(navigator.Name));
+				foreach (var step in navigators.Select(n => n.Name).Concat(plan.Steps.Where(s => s.Direct && s.Source.Site == site.Name).Select(s => s.Name)))
+					stages.Complete(StageKey.OfStep(step));
 
 				changed = true;
 			}

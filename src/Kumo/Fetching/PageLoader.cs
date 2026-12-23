@@ -16,7 +16,9 @@ public sealed class PageLoader(IKumoStore store, IRawStore raw, TypeRegistry typ
 		ArgumentOutOfRangeException.ThrowIfNegative(parentDepth);
 
 		var record = PageJournal.Read(entry);
-		var body = await raw.GetAsync(record.RawKey, cancellationToken).ConfigureAwait(false);
+		var body = record.RawKey is { } key
+			? await raw.GetAsync(key, cancellationToken).ConfigureAwait(false)
+			: throw new BodyNotStoredException(entry.Type, entry.Seq);
 
 		var parent = parentDepth > 0 && entry.Parent is { } reference
 			? await LoadAsync(runId, reference, parentDepth - 1, cancellationToken).ConfigureAwait(false)
