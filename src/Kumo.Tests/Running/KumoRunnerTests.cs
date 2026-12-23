@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Net;
 using System.Runtime.CompilerServices;
+using System.Text;
 using Kumo.Abstractions.Processing;
 using Kumo.Abstractions.Serialization;
 using Kumo.Abstractions.Storage;
@@ -442,6 +443,26 @@ public sealed class KumoRunnerTests
 		await provider.GetRequiredService<IKumoRunner>().RunAsync("test", Token);
 
 		Assert.Empty(site.CookieContainer.GetCookies(new Uri("https://shop.test/")));
+	}
+
+	[Fact]
+	public async Task Site_can_start_from_a_post()
+	{
+		var http = new FakeHttp().On("https://shop.test/api/search", Ok("<h1>found</h1>"));
+		var sink = new ListSink();
+		var search = Kumo.Abstractions.Http.Request.Post<TitlePage>("https://shop.test/api/search", Encoding.UTF8.GetBytes("""{"page":1}"""), "application/json");
+		await using var provider = await BuildAsync(http, p => p.Site(Site, s => Configure(s, http).Start(search))
+			.Process<TitleProcessor, Title>()
+			.Process<ShoutProcessor, Shout>()
+			.SaveTo(sink));
+
+		await provider.GetRequiredService<IKumoRunner>().RunAsync("test", Token);
+
+		var request = Assert.Single(http.Requests);
+		Assert.Equal(HttpMethod.Post, request.Method);
+		Assert.Equal(["""{"page":1}"""], http.Bodies);
+		Assert.Equal([new Shout("FOUND")], sink.Items);
+		Assert.Throws<ArgumentException>(() => new SiteOptions("shop").Start(Kumo.Abstractions.Http.Request.Get<TitlePage>("/relative")));
 	}
 
 	[Fact]

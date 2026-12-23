@@ -1,4 +1,3 @@
-using System.Text;
 using Kumo.Abstractions.Processing;
 
 namespace Kumo.Sinks;
@@ -30,7 +29,7 @@ public abstract class FileSink<T>(string path) : ISink<T>, IDisposable
 			if (starts && System.IO.Path.GetDirectoryName(System.IO.Path.GetFullPath(part)) is { } directory)
 				Directory.CreateDirectory(directory);
 
-			await File.AppendAllTextAsync(part, Format(batch.Select(i => i.Item), starts), Encoding.UTF8, cancellationToken)
+			await File.AppendAllTextAsync(part, Format(batch.Select(i => i.Item), starts), TextFiles.Utf8, cancellationToken)
 				.ConfigureAwait(false);
 		}
 		finally

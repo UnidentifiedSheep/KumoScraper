@@ -76,6 +76,23 @@ public sealed class FileSinkTests : IDisposable
 			await File.ReadAllTextAsync(_file, Token));
 	}
 
+	[Fact]
+	public async Task Files_have_no_byte_order_mark()
+	{
+		var run = Guid.NewGuid();
+		using var lines = new JsonLinesSink<Row>(_file);
+		await lines.WriteAsync(Batch(run, new Row("ü", 1)), Token);
+		await lines.CompleteAsync(new SinkCompletion(run), Token);
+		var jsonl = await File.ReadAllBytesAsync(_file, Token);
+
+		using var csv = new CsvSink<Row>(_file);
+		await csv.WriteAsync(Batch(run, new Row("ü", 1)), Token);
+		await csv.CompleteAsync(new SinkCompletion(run), Token);
+
+		Assert.Equal((byte)'{', jsonl[0]);
+		Assert.Equal((byte)'N', (await File.ReadAllBytesAsync(_file, Token))[0]);
+	}
+
 	private static IReadOnlyList<SinkItem<T>> Batch<T>(Guid run, params T[] items)
 		=> [.. items.Select((item, i) => new SinkItem<T>(item, new ItemOrigin(run, "rows", i + 1)))];
 

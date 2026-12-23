@@ -83,6 +83,17 @@ public sealed class SiteOptions
 		return this;
 	}
 
+	/// <summary>Any request to start from, e.g. a POST to an API; its URL must be absolute.</summary>
+	public SiteOptions Start(Request request)
+	{
+		ArgumentNullException.ThrowIfNull(request);
+		if (!request.Url.IsAbsoluteUri)
+			throw new ArgumentException($"Start URL '{request.Url}' must be absolute.", nameof(request));
+
+		_start.Add(request);
+		return this;
+	}
+
 	public SiteOptions SetHttpHandler(Func<HttpMessageHandler> handler)
 	{
 		ArgumentNullException.ThrowIfNull(handler);

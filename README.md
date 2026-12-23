@@ -23,7 +23,20 @@ dotnet add package KumoScraper --prerelease
 dotnet add package KumoScraper.Storage.Sqlite --prerelease
 ```
 
-Requires .NET 10. Assemblies and namespaces are `Kumo.*`.
+Requires .NET 10. Assemblies and namespaces are `Kumo.*`:
+
+| Namespace | What you use from it |
+|---|---|
+| `Kumo.Running` | `AddKumo`, `IKumoRunner`, `KumoOptions`, `ResumeOptions` |
+| `Kumo.Pipelines` | `IPipelineDefinition`, `PipelineBuilder`, `StepOptions` |
+| `Kumo.Pages.Html`, `Kumo.Pages.Json` | `HtmlPage`, `JsonPage<T>`, `RequiredText`, `Links`… |
+| `Kumo.Fetching` | `SiteOptions`, `DefaultResponseClassifier`, `DomainRateLimiterOptions` |
+| `Kumo.Sinks` | `JsonLinesSink<T>`, `CsvSink<T>`, `ItemSink<T>`, `FileSink<T>` |
+| `Kumo.Abstractions.Http` | `Request`, `Response`, `IResponseClassifier`, `ResponseVerdict` |
+| `Kumo.Abstractions.Pages` | `Page` |
+| `Kumo.Abstractions.Processing` | `IProcessor`, `ContextProcessor`, `ISink`, `SinkItem`, `ItemOrigin` |
+| `Kumo.Abstractions.Failures` | `IKumoExceptionHandler`, `FailureDecision` |
+| `Kumo.Storage.Sqlite`, `Kumo.Storage.EntityFramework` | `AddKumoSqlite`, `MigrateKumoAsync` |
 
 ## Quick start
 
@@ -281,6 +294,17 @@ await host.RunAsync();   // Ctrl+C stops the run; the next start resumes it
 Without a host, ask for the runner yourself:
 
 ```csharp
+using Kumo.Running;
+using Kumo.Storage.EntityFramework;
+using Kumo.Storage.Sqlite;
+using Microsoft.Extensions.DependencyInjection;
+
+await using var provider = new ServiceCollection()
+    .AddKumoSqlite("shop.db")
+    .AddKumo(k => k.AddPipeline<ShopPipeline>())
+    .BuildServiceProvider();
+await provider.MigrateKumoAsync();
+
 var runner = provider.GetRequiredService<IKumoRunner>();
 var run = await runner.RunAsync<ShopPipeline>();
 ```
@@ -327,8 +351,13 @@ p.Site("cards")
 ### Sites: politeness, retries, blocks
 
 ```csharp
+using Kumo.Abstractions.Http;
+using Kumo.Fetching;
+
 p.Site("shop", s =>
 {
+    s.Start(Request.Post<SearchPage>(                      // any request, e.g. a POST to an API
+        "https://shop.example/api/search", """{"page":1}"""u8.ToArray(), "application/json"));
     s.MaxConcurrency = 4;
     s.Timeout = TimeSpan.FromSeconds(30);
     s.Headers["Accept-Language"] = "en";
@@ -346,6 +375,9 @@ By default 2xx is accepted, 5xx and network errors are retried with backoff, 429
 `Reject` or `Fail`:
 
 ```csharp
+using System.Text;
+using Kumo.Abstractions.Http;
+
 public sealed class CaptchaIsBlock : IResponseClassifier
 {
     public ResponseVerdict Classify(FetchOutcome o)
@@ -367,6 +399,8 @@ File sinks write a run into `{path}.{run}.part` and replace the file only when t
 Your own sink gets batches; `ItemSink<T>` is there for one item at a time:
 
 ```csharp
+using Kumo.Abstractions.Processing;
+
 public sealed class PostgresProductSink(NpgsqlDataSource db) : ISink<Product>
 {
     public async ValueTask WriteAsync(IReadOnlyList<SinkItem<Product>> batch, CancellationToken ct) { /* upsert */ }
@@ -395,6 +429,8 @@ failures, a sink retries and then stops the run (it can be resumed), storage err
 Replace the policy with your own `IKumoExceptionHandler`:
 
 ```csharp
+using Kumo.Abstractions.Failures;
+
 builder.Services.AddSingleton<IKumoExceptionHandler, MyHandler>();
 ```
 
@@ -404,6 +440,7 @@ builder.Services.AddSingleton<IKumoExceptionHandler, MyHandler>();
 without network:
 
 ```csharp
+using Kumo.Abstractions.Pages;
 using Kumo.Tests.Base;
 
 var page = Page.FromFile<ProductPage>("Fixtures/product.html", "https://shop.example/p/31");
