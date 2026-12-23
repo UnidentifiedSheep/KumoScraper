@@ -436,7 +436,24 @@ s.CheckProxies("https://shop.example/robots.txt", o =>
     o.Concurrency = 10;                    // checks at once
     o.Recheck = TimeSpan.FromMinutes(1);   // first wait before a dead proxy is checked again
 });
-s.CheckProxies<MyProxyChecker>();          // your own IProxyChecker, e.g. "is the IP really another one"
+```
+
+Your own check needs no URL. An `IProxyChecker` is made for each run from DI, like the other parts of a site:
+its constructor gets your services and, if it asks, the `SiteOptions`; the timing options above still apply,
+and it is disposed when the run ends. `HttpProxyChecker` can be a part of it:
+
+```csharp
+public sealed class NotBannedChecker(IBanList bans) : IProxyChecker, IDisposable
+{
+    private readonly HttpProxyChecker _http = new(new Uri("https://shop.example/robots.txt"));
+
+    public async ValueTask<bool> IsAliveAsync(Proxy proxy, CancellationToken ct)
+        => !await bans.ContainsAsync(proxy.Address, ct) && await _http.IsAliveAsync(proxy, ct);
+
+    public void Dispose() => _http.Dispose();
+}
+
+s.CheckProxies<NotBannedChecker>(o => o.Concurrency = 4);
 ```
 
 Without checks a proxy that gave no response rests for `ProxyRest` (5 minutes), like a blocked one.

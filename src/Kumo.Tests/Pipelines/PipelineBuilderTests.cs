@@ -335,13 +335,21 @@ public sealed class PipelineBuilderTests
 	}
 
 	[Fact]
-	public void Checking_proxies_needs_proxies_a_provider_that_takes_a_checker_and_a_url()
+	public void Checking_proxies_needs_proxies_and_a_provider_that_takes_a_checker()
+	{
+		Assert.Contains("has none", CheckFails(s => s.CheckProxies("https://check.test/")), StringComparison.Ordinal);
+		Assert.Contains("takes no IProxyChecker", CheckFails(s => s.SetProxyProvider<UncheckedProxies>().CheckProxies<OwnChecker>()), StringComparison.Ordinal);
+		Build(p => p.Site("shop", s => s.SetProxies("proxies.json").CheckProxies("https://check.test/")));
+		Build(p => p.Site("shop", s => s.SetProxies("proxies.json").CheckProxies<OwnChecker>(o => o.Concurrency = 2)));
+	}
+
+	[Fact]
+	public void The_http_check_needs_an_http_or_https_url_and_comes_only_with_one()
 	{
 		Assert.Throws<ArgumentException>(() => new SiteOptions("shop").CheckProxies("ftp://check.test/"));
-		Assert.Contains("has none", CheckFails(s => s.CheckProxies("https://check.test/")), StringComparison.Ordinal);
-		Assert.Contains("takes no IProxyChecker", CheckFails(s => s.SetProxyProvider<UncheckedProxies>().CheckProxies("https://check.test/")), StringComparison.Ordinal);
-		Assert.Contains("no URL", CheckFails(s => s.SetProxies("proxies.json").CheckProxies<HttpProxyChecker>()), StringComparison.Ordinal);
-		Build(p => p.Site("shop", s => s.SetProxies("proxies.json").CheckProxies("https://check.test/")));
+		Assert.Throws<ArgumentException>(() => new SiteOptions("shop").CheckProxies("/relative"));
+		Assert.Contains("CheckProxies(url)", Assert.Throws<ArgumentException>(() => new SiteOptions("shop").CheckProxies<HttpProxyChecker>()).Message, StringComparison.Ordinal);
+		Assert.Throws<ArgumentException>(() => new HttpProxyChecker(new Uri("ftp://check.test/")));
 	}
 
 	private static string CheckFails(Action<SiteOptions> site)
@@ -356,6 +364,11 @@ public sealed class PipelineBuilderTests
 	}
 
 	public sealed record Unused(int Value);
+
+	public sealed class OwnChecker : IProxyChecker
+	{
+		public ValueTask<bool> IsAliveAsync(Proxy proxy, CancellationToken cancellationToken) => ValueTask.FromResult(true);
+	}
 
 	public sealed class UncheckedProxies : IProxyProvider
 	{

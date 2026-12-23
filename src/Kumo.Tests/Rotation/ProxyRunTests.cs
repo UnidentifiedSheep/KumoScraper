@@ -113,6 +113,27 @@ public sealed class ProxyRunTests : IDisposable
 	}
 
 	[Fact]
+	public async Task An_own_checker_comes_from_di_with_its_site_and_needs_no_url()
+	{
+		await using var alive = new TestProxy("alive");
+		await File.WriteAllTextAsync(_file, $$"""[{ "address": "{{alive.Address}}" }, { "address": "{{ClosedPort()}}" }]""", Token);
+		var allowed = new AllowedProxies([alive.Address]);
+		var sink = new TitleSink();
+		await using var provider = await BuildAsync(
+			p => p.Site("shop", s => Pages(s.SetProxies(_file).CheckProxies<ListChecker>(o => o.Concurrency = 1), 2))
+				.Select("titles", (TitlePage page) => new Title(page.Title))
+				.SaveTo(sink),
+			services => services.AddSingleton(allowed));
+
+		var run = await provider.GetRequiredService<IKumoRunner>().RunAsync("test", Token);
+
+		Assert.Equal(RunStatus.Completed, run.Status);
+		Assert.Equal(["alive", "alive"], sink.Items.Select(t => t.Value));
+		Assert.Equal(["shop", "shop"], allowed.Sites);
+		Assert.DoesNotContain(alive.Served, line => !line.StartsWith("GET http://shop.test/", StringComparison.Ordinal));
+	}
+
+	[Fact]
 	public async Task Missing_proxy_file_fails_the_run_at_once()
 	{
 		await using var provider = await BuildAsync(p => p.Site("shop", s => Pages(s.SetProxies(_file), 1)));
@@ -161,9 +182,11 @@ public sealed class ProxyRunTests : IDisposable
 		return site;
 	}
 
-	private static async Task<ServiceProvider> BuildAsync(Action<PipelineBuilder> pipeline)
+	private static async Task<ServiceProvider> BuildAsync(Action<PipelineBuilder> pipeline, Action<IServiceCollection>? services = null)
 	{
-		var provider = new ServiceCollection()
+		var collection = new ServiceCollection();
+		services?.Invoke(collection);
+		var provider = collection
 			.AddSingleton(new KumoOptions { PollInterval = Poll })
 			.AddSingleton(new DomainRateLimiterOptions { MinDelay = TimeSpan.Zero })
 			.AddKumoSqliteInMemory()
@@ -172,6 +195,25 @@ public sealed class ProxyRunTests : IDisposable
 
 		await provider.MigrateKumoAsync(Token);
 		return provider;
+	}
+
+	private sealed class AllowedProxies(Uri[] addresses)
+	{
+		private readonly ConcurrentQueue<string> _sites = new();
+
+		public IReadOnlyList<string> Sites => [.. _sites];
+
+		public bool Allows(string site, Proxy proxy)
+		{
+			_sites.Enqueue(site);
+			return addresses.Contains(proxy.Address);
+		}
+	}
+
+	private sealed class ListChecker(SiteOptions site, AllowedProxies allowed) : IProxyChecker
+	{
+		public ValueTask<bool> IsAliveAsync(Proxy proxy, CancellationToken cancellationToken)
+			=> ValueTask.FromResult(allowed.Allows(site.Name, proxy));
 	}
 
 	private sealed class AliveOnce : IProxyChecker

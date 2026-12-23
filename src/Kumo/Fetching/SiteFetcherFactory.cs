@@ -1,7 +1,8 @@
-using Kumo.Failures;
 using Kumo.Abstractions.Http;
 using Kumo.Abstractions.Storage;
+using Kumo.Failures;
 using Kumo.Fetching.Verdicts;
+using Kumo.Rotation;
 using Kumo.Running;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
@@ -34,7 +35,12 @@ internal static class SiteFetcherFactory
 			var services = scope.ServiceProvider;
 			if (site.ProxyProvider is { } proxyProvider)
 			{
-				checker = site.ProxyCheck is { } check ? SiteComponents.Create<IProxyChecker>(services, site, check.Checker) : null;
+				checker = site.ProxyCheck switch
+				{
+					null => null,
+					{ Url: { } url } => new HttpProxyChecker(url),
+					var check => SiteComponents.Create<IProxyChecker>(services, site, check.Checker),
+				};
 				proxies = checker is null
 					? SiteComponents.Create<IProxyProvider>(services, site, proxyProvider)
 					: SiteComponents.Create<IProxyProvider>(services, site, proxyProvider, checker);

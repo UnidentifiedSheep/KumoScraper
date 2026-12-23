@@ -10,17 +10,19 @@ public sealed class HttpProxyChecker : IProxyChecker, IDisposable
 	private readonly Uri _url;
 	private readonly HttpClient _client;
 
-	public HttpProxyChecker(SiteOptions site)
-		: this(site, new SocketsHttpHandler { Proxy = new ContextProxy(), UseProxy = true, UseCookies = false, AllowAutoRedirect = false })
+	/// <param name="url">Absolute http or https; with an https site take an https URL, so the check goes the way requests go.</param>
+	public HttpProxyChecker(Uri url)
+		: this(url, new SocketsHttpHandler { Proxy = new ContextProxy(), UseProxy = true, UseCookies = false, AllowAutoRedirect = false })
 	{
 	}
 
-	internal HttpProxyChecker(SiteOptions site, HttpMessageHandler handler)
+	internal HttpProxyChecker(Uri url, HttpMessageHandler handler)
 	{
-		ArgumentNullException.ThrowIfNull(site);
+		ArgumentNullException.ThrowIfNull(url);
+		if (!Accepts(url))
+			throw new ArgumentException($"Proxy check URL '{url}' must be an absolute http or https URL.", nameof(url));
 
-		_url = site.ProxyCheck?.Url
-			?? throw new ArgumentException($"Site '{site.Name}' has no proxy check URL; set it with CheckProxies(url).", nameof(site));
+		_url = url;
 		_client = new HttpClient(handler) { Timeout = System.Threading.Timeout.InfiniteTimeSpan };
 	}
 
@@ -38,4 +40,6 @@ public sealed class HttpProxyChecker : IProxyChecker, IDisposable
 	}
 
 	public void Dispose() => _client.Dispose();
+
+	internal static bool Accepts(Uri url) => url.IsAbsoluteUri && url.Scheme is "http" or "https";
 }

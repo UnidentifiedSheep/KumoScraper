@@ -120,21 +120,6 @@ public sealed class SiteOptions
 
 	public TimeSpan LeaseFor => Timeout * 2 + TimeSpan.FromMinutes(1);
 
-	internal void Validate()
-	{
-		if (ProxyCheck is not { } check)
-			return;
-
-		if (ProxyProvider is null)
-			throw new InvalidOperationException($"Site '{Name}' checks proxies but has none; set them with SetProxies(file).");
-
-		if (!SiteComponents.Takes(ProxyProvider, typeof(IProxyChecker)))
-			throw new InvalidOperationException($"Site '{Name}' checks proxies, but {ProxyProvider.Name} takes no IProxyChecker in its constructor.");
-
-		if (check.Checker == typeof(HttpProxyChecker) && check.Url is null)
-			throw new InvalidOperationException($"Site '{Name}' checks proxies with no URL; set it with CheckProxies(url).");
-	}
-
 	public SiteOptions Start<TPage>(string url) where TPage : Page, new()
 	{
 		var request = Request.Get<TPage>(url);
@@ -192,23 +177,19 @@ public sealed class SiteOptions
 	/// <summary>Each proxy is checked by a GET of <paramref name="url"/> before it joins the rotation and after it gave no response; dead ones stay out.</summary>
 	public SiteOptions CheckProxies(string url, Action<ProxyCheckOptions>? configure = null)
 	{
-		if (!Uri.TryCreate(url, UriKind.Absolute, out var address) || address.Scheme is not ("http" or "https"))
+		if (!Uri.TryCreate(url, UriKind.Absolute, out var address) || !HttpProxyChecker.Accepts(address))
 			throw new ArgumentException($"Proxy check URL '{url}' must be an absolute http or https URL.", nameof(url));
 
-		return CheckProxies<HttpProxyChecker>(o =>
-		{
-			o.Url = address;
-			configure?.Invoke(o);
-		});
+		return CheckProxies(new ProxyCheckOptions(typeof(HttpProxyChecker)) { Url = address }, configure);
 	}
 
-	/// <summary>Proxies checked by your own checker.</summary>
+	/// <summary>Proxies checked by your own checker, made for each run from DI like the other parts of a site.</summary>
 	public SiteOptions CheckProxies<TChecker>(Action<ProxyCheckOptions>? configure = null) where TChecker : class, IProxyChecker
 	{
-		var options = new ProxyCheckOptions(typeof(TChecker));
-		configure?.Invoke(options);
-		ProxyCheck = options;
-		return this;
+		if (typeof(TChecker) == typeof(HttpProxyChecker))
+			throw new ArgumentException("HttpProxyChecker needs a URL; use CheckProxies(url).");
+
+		return CheckProxies(new ProxyCheckOptions(typeof(TChecker)), configure);
 	}
 
 	public SiteOptions SetProxyProvider<TProvider>() where TProvider : class, IProxyProvider
@@ -235,6 +216,25 @@ public sealed class SiteOptions
 	public SiteOptions UseClassifier<TClassifier>() where TClassifier : class, IResponseClassifier
 	{
 		_classifiers.Add(typeof(TClassifier));
+		return this;
+	}
+
+	internal void Validate()
+	{
+		if (ProxyCheck is null)
+			return;
+
+		if (ProxyProvider is null)
+			throw new InvalidOperationException($"Site '{Name}' checks proxies but has none; set them with SetProxies(file).");
+
+		if (!SiteComponents.Takes(ProxyProvider, typeof(IProxyChecker)))
+			throw new InvalidOperationException($"Site '{Name}' checks proxies, but {ProxyProvider.Name} takes no IProxyChecker in its constructor.");
+	}
+
+	private SiteOptions CheckProxies(ProxyCheckOptions options, Action<ProxyCheckOptions>? configure)
+	{
+		configure?.Invoke(options);
+		ProxyCheck = options;
 		return this;
 	}
 }

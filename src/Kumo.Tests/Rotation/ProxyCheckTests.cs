@@ -152,7 +152,7 @@ public sealed class ProxyCheckTests
 	public async Task Http_check_takes_any_answer_but_407_and_5xx(HttpStatusCode status, bool alive)
 	{
 		var http = new FakeHttp().On("https://check.test/", Status(status));
-		using var checker = new HttpProxyChecker(new SiteOptions("shop").CheckProxies("https://check.test/"), http);
+		using var checker = new HttpProxyChecker(new Uri("https://check.test/"), http);
 
 		Assert.Equal(alive, await checker.IsAliveAsync(A, Token));
 		Assert.True(Assert.Single(http.Requests).Headers.ConnectionClose);

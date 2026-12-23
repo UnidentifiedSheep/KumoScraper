@@ -6,8 +6,7 @@ public sealed class ProxyCheckOptions
 
 	public Type Checker { get; }
 
-	/// <summary>What <see cref="HttpProxyChecker"/> asks for through each proxy.</summary>
-	public Uri? Url { get; set; }
+	internal Uri? Url { get; init; }
 
 	/// <summary>A check that takes longer counts as dead.</summary>
 	public TimeSpan Timeout
