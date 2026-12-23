@@ -98,13 +98,14 @@ public sealed class RunHousekeepingTests
 		Assert.Equal(RunStatus.Completed, stats.Status);
 		Assert.Equal((2, 1), (stats.Sites[Site].Done, stats.Sites[Site].Rejected));
 		var processor = Assert.Single(stats.Steps, s => s.Role == StageRole.Processor);
-		Assert.Equal((1L, 1), (processor.Output!.Value, processor.Skipped));
-		Assert.Null(Assert.Single(stats.Steps, s => s.Role == StageRole.Sink).Output);
+		Assert.Equal((1L, 2L, 1), (processor.Output!.Value, processor.Read, processor.Skipped));
+		var sink = Assert.Single(stats.Steps, s => s.Role == StageRole.Sink);
+		Assert.Equal((null, 1L), (sink.Output, sink.Read));
 		Assert.Equal(1, stats.Failures);
 		Assert.True(stats.Duration > TimeSpan.Zero);
 		Assert.Contains(logs.Messages, m => m.Contains($"Run {run.Id} of test: Completed", StringComparison.Ordinal)
 			&& m.Contains("requests 2 done, 0 failed, 1 rejected", StringComparison.Ordinal)
-			&& m.Contains("TitleProcessor 1", StringComparison.Ordinal));
+			&& m.Contains("TitleProcessor 1, TitleSink 1 written", StringComparison.Ordinal));
 	}
 
 	[Fact]
@@ -131,7 +132,8 @@ public sealed class RunHousekeepingTests
 
 		gate.SetResult();
 		await run;
-		Assert.Contains(logs.Messages, m => m.Contains($"{Site} 1 done, 0 pending, 1 leased", StringComparison.Ordinal));
+		Assert.Contains(logs.Messages, m => m.Contains($"{Site} 1 done, 0 pending, 1 leased", StringComparison.Ordinal)
+			&& System.Text.RegularExpressions.Regex.IsMatch(m, @"; \d+\.\d rps;"));
 	}
 
 	[Fact]

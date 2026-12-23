@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Runtime.CompilerServices;
+using Kumo.Abstractions.Failures;
 using Kumo.Abstractions.Http;
 using Kumo.Abstractions.Pages;
 using Kumo.Abstractions.Processing;
@@ -11,6 +12,7 @@ using Kumo.Running;
 using Kumo.Sinks;
 using Kumo.Tests.Fetching;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging.Abstractions;
 using static Kumo.Tests.Fetching.FakeHttp;
 using Title = Kumo.Tests.Running.KumoRunnerTests.Title;
 using TitlePage = Kumo.Tests.Running.KumoRunnerTests.TitlePage;
@@ -85,6 +87,57 @@ public sealed class RequestsTests : IDisposable
 	}
 
 	[Fact]
+	public async Task A_limit_per_page_type_takes_a_slice_from_top_to_bottom()
+	{
+		var http = new FakeHttp()
+			.On("https://shop.test/list/1", Ok(Links(lists: [2, 3], items: ["1a", "1b"])))
+			.On("https://shop.test/list/2", Ok(Links(lists: [3, 4], items: ["2a", "2b"])))
+			.On("https://shop.test/list/3", Ok(Links(lists: [4], items: ["3a"])));
+		await using var provider = await BuildAsync(p => p
+			.Site("shop", s => Configure(s, http).Start<ListPage>("https://shop.test/list/1").MaxRequestsOf<ListPage>(2))
+			.Navigate<ListLinks>());
+
+		var run = await provider.GetRequiredService<IKumoRunner>().RunAsync("test", Token);
+
+		Assert.Equal(RunStatus.Completed, run.Status);
+		Assert.Equal(["/item/1a", "/item/1b", "/item/2a", "/item/2b", "/list/1", "/list/2"], Paths(http));
+	}
+
+	[Fact]
+	public async Task A_request_already_in_a_limit_takes_no_second_place()
+	{
+		var http = new FakeHttp()
+			.On("https://shop.test/list/1", Ok(Links(lists: [2], items: ["1", "2"])))
+			.On("https://shop.test/list/2", Ok(Links(lists: [], items: ["2", "3", "4"])));
+		await using var provider = await BuildAsync(p => p
+			.Site("shop", s => Configure(s, http).Start<ListPage>("https://shop.test/list/1").MaxRequestsOf<ItemPage>(3))
+			.Navigate<ListLinks>());
+
+		await provider.GetRequiredService<IKumoRunner>().RunAsync("test", Token);
+
+		Assert.Equal(["/item/1", "/item/2", "/item/3", "/list/1", "/list/2"], Paths(http));
+	}
+
+	[Fact]
+	public async Task A_resumed_run_counts_what_its_queue_already_holds()
+	{
+		await using var provider = await BuildAsync(p => p.Site("shop", s => s.Start<ListPage>("https://shop.test/list/1")).Navigate<ListLinks>());
+		var store = provider.GetRequiredService<IKumoStore>();
+		var run = await store.CreateRunAsync("test", Token);
+		var transaction = await store.BeginAsync(run.Id, Token);
+		await using (transaction)
+		{
+			await transaction.EnqueueAsync("shop", [new NewRequest(List(1)), new NewRequest(List(2))], Token);
+			await transaction.CommitAsync(Token);
+		}
+
+		var limits = new RequestLimits(store, [new SiteOptions("shop").MaxRequestsOf<ListPage>(2)], NullLogger.Instance);
+		var kept = await limits.TrimAsync(run.Id, "shop", [new NewRequest(List(3)), new NewRequest(List(1))], Token);
+
+		Assert.Equal([List(1).Url], kept.Select(r => r.Request.Url));
+	}
+
+	[Fact]
 	public async Task Pages_go_straight_to_a_sink_and_bodies_into_files()
 	{
 		var http = Shop();
@@ -94,15 +147,20 @@ public sealed class RequestsTests : IDisposable
 			var shop = p.Site("shop", s => Configure(s, http).Start<TitlePage>("https://shop.test/list"));
 			shop.Navigate<ItemLinks>();
 			shop.SaveTo(pages);
-			shop.SaveTo(new BodyFilesSink<ItemPage>(_directory, page => $"{page.Meta["sku"]}.html"));
+			shop.SaveTo(new BodyFilesSink<ItemPage>(_directory, page => $"{page.Meta["sku"]}.html"), o => o.Parallelism(3));
 		});
+		var runner = provider.GetRequiredService<IKumoRunner>();
 
-		await provider.GetRequiredService<IKumoRunner>().RunAsync("test", Token);
+		var run = await runner.RunAsync("test", Token);
+		var stats = await runner.GetStatsAsync(run.Id, Token);
 
 		Assert.Equal(["https://shop.test/item/1", "https://shop.test/item/2"], pages.Urls.Order(StringComparer.Ordinal));
 		Assert.Equal("<h1>one</h1>", await File.ReadAllTextAsync(Path.Combine(_directory, "A1.html"), Token));
 		Assert.Equal("<h1>two</h1>", await File.ReadAllTextAsync(Path.Combine(_directory, "B2.html"), Token));
 		Assert.Empty(Directory.GetFiles(_directory, "*.part"));
+		Assert.Equal(
+			["BodyFilesSink<ItemPage> 2 written", "SeenPages 2 written"],
+			stats.Steps.Where(s => s.Role == StageRole.Sink).Select(s => s.Line).Order(StringComparer.Ordinal));
 	}
 
 	[Fact]
@@ -122,6 +180,14 @@ public sealed class RequestsTests : IDisposable
 		await Assert.ThrowsAsync<InvalidOperationException>(
 			() => sink.WriteAsync([new SinkItem<ItemPage>(page, new ItemOrigin(Guid.NewGuid(), "pages", 1))], Token).AsTask());
 	}
+
+	private static Request List(int page) => Request.Get<ListPage>($"https://shop.test/list/{page}");
+
+	private static string Links(int[] lists, string[] items)
+		=> string.Concat(lists.Select(l => $"<a class=list href=/list/{l}></a>").Concat(items.Select(i => $"<a class=item href=/item/{i}></a>")));
+
+	private static IReadOnlyList<string> Paths(FakeHttp http)
+		=> [.. http.Requests.Select(r => r.RequestUri!.AbsolutePath).Order(StringComparer.Ordinal)];
 
 	private static FakeHttp Shop()
 		=> new FakeHttp()
@@ -151,6 +217,24 @@ public sealed class RequestsTests : IDisposable
 	public sealed class ItemPage : Kumo.Pages.Html.HtmlPage
 	{
 		public string Title => Document.QuerySelector("h1")!.TextContent;
+	}
+
+	public sealed class ListPage : Kumo.Pages.Html.HtmlPage
+	{
+	}
+
+	public sealed class ListLinks : IProcessor<ListPage, Request>
+	{
+		public async IAsyncEnumerable<Request> ProcessAsync(ListPage input, [EnumeratorCancellation] CancellationToken cancellationToken)
+		{
+			foreach (var link in input.Document.QuerySelectorAll("a.list"))
+				yield return Request.Get<ListPage>(link.GetAttribute("href")!);
+
+			foreach (var link in input.Document.QuerySelectorAll("a.item"))
+				yield return Request.Get<ItemPage>(link.GetAttribute("href")!);
+
+			await Task.CompletedTask;
+		}
 	}
 
 	public sealed class ItemLinks : IProcessor<TitlePage, Request>

@@ -313,7 +313,7 @@ await host.RunAsync();   // Ctrl+C stops the run; the next start resumes it
 While a run goes on, a progress line is logged every minute (`KumoOptions.ProgressInterval`; zero turns it off):
 
 ```
-Run 7f3a… of shop: 00:02:30; shop 1840 done, 9210 pending, 2 leased, 3 failed; 4.9 rps; items: ProductProcessor 1838; failures 3.
+Run 7f3a… of shop: 00:02:30; shop 1840 done, 9210 pending, 2 leased, 3 failed; 4.9 rps; items: ProductProcessor 1838, BodyFilesSink<ImagePage> 612 written; failures 3.
 ```
 
 Without a host, ask for the runner yourself:
@@ -402,7 +402,8 @@ p.Site("shop", s =>
     s.HostConcurrency = 2;                 // requests to one host at once
     s.ProxyRate = Rate.PerMinute(20);      // through one proxy to one host; a block then pauses only that proxy
     s.Workers = 4;                         // requests of this site in progress at once (not what a host sees)
-    s.MaxRequests = 200;                   // a trial run: the site takes no more requests, the rest are dropped
+    s.MaxRequestsOf<SearchPage>(2);        // a trial run: 2 listing pages and everything under them
+    s.MaxRequests = 500;                   // and no more than 500 requests in all; the rest are dropped
     s.Timeout = TimeSpan.FromSeconds(30);
     s.Headers["Accept-Language"] = "en";
     s.SetProxies("proxies.json");          // [{ "address": "http://1.2.3.4:8080", "user": "u", "password": "p" }]
@@ -414,6 +415,11 @@ p.Site("shop", s =>
 // defaults for sites that set no limits
 builder.Services.AddSingleton(new DomainRateLimiterOptions { MinDelay = TimeSpan.FromSeconds(1), MaxConcurrencyPerHost = 2 });
 ```
+
+For a trial run, a limit per page type gives a slice from top to bottom: `MaxRequestsOf<SearchPage>(2)`
+fetches two listings and every card and image under them. `MaxRequests` alone counts in the order requests
+are queued, so a first listing that links 500 more listings fills it with listings. A request already let in
+(a card linked from two listings) takes no second place.
 
 Limits belong to the server: they apply per host and are shared by every site of the process, and when two
 sites hit the same host, the stricter settings win. Unless set, a host gets **1 request per second and 2 at a

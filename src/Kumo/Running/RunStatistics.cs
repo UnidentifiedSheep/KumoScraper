@@ -25,11 +25,23 @@ internal sealed partial class RunStatistics(KumoPipelines pipelines, IKumoStore 
 		{
 			long? output = step is Pipelines.ProcessStep ? await store.LastSeqAsync(runId, step.Name, cancellationToken).ConfigureAwait(false) : null;
 			var skipped = failures.Where(f => f.Stage == step.Name && f.Kind == FailureKind.Entry && f.Action == FailureAction.Skip).Sum(f => f.Count);
-			steps.Add(new StepStats(step.Name, step.Role, output, skipped));
+			var offsets = await store.GetOffsetsAsync(runId, step.Name, cancellationToken).ConfigureAwait(false);
+			steps.Add(new StepStats(step.Name, step.Role, output, Read(offsets), skipped));
 		}
 
 		var duration = (run.FinishedAt ?? time.GetUtcNow()) - run.StartedAt;
 		return new RunStats(run.Id, run.Pipeline, run.Status, duration, sites, steps, failures.Sum(f => f.Count));
+	}
+
+	// Seqs of a journal have no gaps, so a worker at offset p has read every entry of its partition up to p.
+	private static long Read(IReadOnlyDictionary<int, long> offsets)
+	{
+		var workers = offsets.Count;
+		return offsets.Sum(o =>
+		{
+			var first = o.Key == 0 ? workers : o.Key;
+			return o.Value >= first ? ((o.Value - first) / workers) + 1 : 0;
+		});
 	}
 
 	/// <summary>One line at Information while the run goes on; never throws. Returns requests done so far, for the next rate.</summary>
@@ -44,7 +56,7 @@ internal sealed partial class RunStatistics(KumoPipelines pipelines, IKumoStore 
 			var done = stats.Sites.Values.Sum(c => c.Done + c.Rejected + c.Failed);
 			var rps = sinceLast > TimeSpan.Zero ? (done - doneBefore) / sinceLast.TotalSeconds : 0;
 			var sites = string.Join("; ", stats.Sites.Select(s => $"{s.Key} {s.Value.Done} done, {s.Value.Pending} pending, {s.Value.Leased} leased, {s.Value.Failed} failed"));
-			var items = string.Join(", ", stats.Steps.Where(s => s.Output is not null).Select(s => $"{s.Name} {s.Output}"));
+			var items = string.Join(", ", stats.Steps.Select(s => s.Line).OfType<string>());
 			LogProgress(_logger, stats.RunId, stats.Pipeline, elapsed, sites, rps, items, stats.Failures);
 			return done;
 		}
@@ -67,7 +79,7 @@ internal sealed partial class RunStatistics(KumoPipelines pipelines, IKumoStore 
 			var done = stats.Sites.Values.Sum(c => c.Done);
 			var failed = stats.Sites.Values.Sum(c => c.Failed);
 			var rejected = stats.Sites.Values.Sum(c => c.Rejected);
-			var items = string.Join(", ", stats.Steps.Where(s => s.Output is not null).Select(s => $"{s.Name} {s.Output}"));
+			var items = string.Join(", ", stats.Steps.Select(s => s.Line).OfType<string>());
 			LogSummary(_logger, stats.RunId, stats.Pipeline, stats.Status, stats.Duration, done, failed, rejected, items, stats.Failures);
 		}
 		catch (Exception e)
@@ -93,7 +105,7 @@ internal sealed partial class RunStatistics(KumoPipelines pipelines, IKumoStore 
 
 	[LoggerMessage(
 		Level = LogLevel.Information,
-		Message = "Run {RunId} of {Pipeline}: {Elapsed}; {Sites}; {Rps:0.#} rps; items: {Items}; failures {Failures}.")]
+		Message = "Run {RunId} of {Pipeline}: {Elapsed}; {Sites}; {Rps:0.0} rps; items: {Items}; failures {Failures}.")]
 	private static partial void LogProgress(
 		ILogger logger,
 		Guid runId,

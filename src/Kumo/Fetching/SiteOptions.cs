@@ -9,6 +9,7 @@ public sealed class SiteOptions
 {
 	private readonly List<Type> _classifiers = [];
 	private readonly List<Request> _start = [];
+	private readonly Dictionary<Type, int> _maxRequestsOf = [];
 
 	public SiteOptions(string name)
 	{
@@ -86,6 +87,16 @@ public sealed class SiteOptions
 
 			field = value;
 		}
+	}
+
+	internal IReadOnlyDictionary<Type, int> MaxRequestsByPage => _maxRequestsOf;
+
+	/// <summary>At most this many requests of one page type in a run: a slice from top to bottom for a trial run.</summary>
+	public SiteOptions MaxRequestsOf<TPage>(int max) where TPage : Page
+	{
+		ArgumentOutOfRangeException.ThrowIfLessThan(max, 1);
+		_maxRequestsOf[typeof(TPage)] = max;
+		return this;
 	}
 
 	/// <summary>None: requests go direct.</summary>
