@@ -16,4 +16,5 @@ internal sealed record ConsumerContext(
 	TimeSpan PollInterval,
 	ILoggerFactory Logging,
 	FailurePolicy Failures,
-	Partition Partition);
+	Partition Partition,
+	string Pipeline);

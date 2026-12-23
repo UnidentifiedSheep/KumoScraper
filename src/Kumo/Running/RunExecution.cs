@@ -214,7 +214,8 @@ internal sealed partial class RunExecution
 			_services.Options.PollInterval,
 			_services.Logging,
 			_failures,
-			partition);
+			partition,
+			_plan.Name);
 
 	private async Task EnqueueStartAsync(CancellationToken cancellationToken)
 	{

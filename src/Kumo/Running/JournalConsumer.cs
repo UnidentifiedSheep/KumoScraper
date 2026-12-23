@@ -1,4 +1,5 @@
 using Kumo.Abstractions.Failures;
+using Kumo.Abstractions.Processing;
 using Kumo.Abstractions.Storage;
 using Kumo.Failures;
 using Kumo.Pipelines;
@@ -107,7 +108,20 @@ internal abstract class JournalConsumer : IAsyncDisposable
 		}
 	}
 
-	protected abstract Task ConsumeAsync(Guid runId, JournalEntry entry, CancellationToken cancellationToken);
+	/// <param name="attempt">1 the first time; more when the same entry is consumed again after a failure.</param>
+	protected abstract Task ConsumeAsync(Guid runId, JournalEntry entry, int attempt, CancellationToken cancellationToken);
+
+	/// <summary>Runs the worker, with a context when it takes one.</summary>
+	protected IAsyncEnumerable<TOutput> Process<TInput, TOutput>(
+		IProcessor<TInput, TOutput> worker,
+		TInput input,
+		Guid runId,
+		JournalEntry entry,
+		int attempt,
+		CancellationToken cancellationToken)
+		=> worker is ContextProcessor<TInput, TOutput> withContext
+			? withContext.ProcessAsync(input, new ProcessContext(new ItemOrigin(runId, Source, entry.Seq), Context.Pipeline, Name, attempt), cancellationToken)
+			: worker.ProcessAsync(input, cancellationToken);
 
 	/// <summary>Entry by entry, each with its own failure decisions; false when the run stops.</summary>
 	protected virtual async Task<bool> ConsumeBatchAsync(Guid runId, IReadOnlyList<JournalEntry> entries, CancellationToken cancellationToken)
@@ -138,7 +152,7 @@ internal abstract class JournalConsumer : IAsyncDisposable
 		{
 			try
 			{
-				await ConsumeAsync(runId, entry, cancellationToken).ConfigureAwait(false);
+				await ConsumeAsync(runId, entry, attempt, cancellationToken).ConfigureAwait(false);
 				return true;
 			}
 			catch (Exception e) when (e is not OperationCanceledException || !cancellationToken.IsCancellationRequested)

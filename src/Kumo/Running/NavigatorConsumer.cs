@@ -11,10 +11,10 @@ internal sealed class NavigatorConsumer<TPage>(NavigateStep step, IProcessor<TPa
 	: JournalConsumer(step, context)
 	where TPage : Page
 {
-	protected override async Task ConsumeAsync(Guid runId, JournalEntry entry, CancellationToken cancellationToken)
+	protected override async Task ConsumeAsync(Guid runId, JournalEntry entry, int attempt, CancellationToken cancellationToken)
 	{
 		using var page = await LoadAsync<TPage>(runId, entry, cancellationToken).ConfigureAwait(false);
-		var requests = await navigator.ProcessAsync(page, cancellationToken).ToListAsync(cancellationToken).ConfigureAwait(false);
+		var requests = await Process(navigator, page, runId, entry, attempt, cancellationToken).ToListAsync(cancellationToken).ConfigureAwait(false);
 
 		var queued = requests
 			.Select(r => r.Url.IsAbsoluteUri ? r : r with { Url = new Uri(page.Url, r.Url) })

@@ -8,7 +8,7 @@ namespace Kumo.Running;
 internal sealed class FeederConsumer<T>(FeedStep step, Func<T, IEnumerable<Request>> feed, ConsumerContext context)
 	: JournalConsumer(step, context)
 {
-	protected override async Task ConsumeAsync(Guid runId, JournalEntry entry, CancellationToken cancellationToken)
+	protected override async Task ConsumeAsync(Guid runId, JournalEntry entry, int attempt, CancellationToken cancellationToken)
 	{
 		var item = await LoadAsync<T>(runId, entry, cancellationToken).ConfigureAwait(false);
 		var requests = feed(item).ToList();

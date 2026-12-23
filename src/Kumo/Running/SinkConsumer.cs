@@ -48,7 +48,7 @@ internal sealed class SinkConsumer<T>(SinkStep step, ISink<T> sink, ConsumerCont
 		}
 	}
 
-	protected override Task ConsumeAsync(Guid runId, JournalEntry entry, CancellationToken cancellationToken)
+	protected override Task ConsumeAsync(Guid runId, JournalEntry entry, int attempt, CancellationToken cancellationToken)
 		=> WriteAsync(runId, [entry], cancellationToken);
 
 	private async Task WriteAsync(Guid runId, IReadOnlyList<JournalEntry> entries, CancellationToken cancellationToken)

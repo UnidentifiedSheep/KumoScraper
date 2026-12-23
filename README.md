@@ -170,6 +170,28 @@ a failing processor skips the page. So:
   it retries by default, gets batches and an `Origin.Key` to deduplicate;
 - "the run went fine" is a sink's `CompleteAsync` (once, and only on success) or your code after `RunAsync`.
 
+To make such calls idempotent, derive from `ContextProcessor<TIn, TOut>`: it also gets a `ProcessContext`
+with where its input came from. `context.Key` is the same on a retry and after a crash, and for a step over
+pages even when the step is reprocessed:
+
+```csharp
+public sealed class NewPartAlerts(IAlertService alerts, IPartCatalog catalog) : ContextProcessor<PartPage, PartSeen>
+{
+    public override async IAsyncEnumerable<PartSeen> ProcessAsync(
+        PartPage page, ProcessContext context, [EnumeratorCancellation] CancellationToken ct)
+    {
+        if (await catalog.FindBySkuAsync(page.Sku, ct) is null)
+            await alerts.SendAsync(new Alert(page.Sku, "new part"), idempotencyKey: context.Key, ct);
+
+        yield return new PartSeen(page.Sku);
+    }
+}
+```
+
+`context.Attempt` tells a retry from the first try; `Pipeline` and `Step` are there for logs. Navigators can
+derive from it too. In a unit test, call `ProcessAsync(page, new ProcessContext(...), ct)` with a context of
+your own.
+
 ```csharp
 shop.Process<CrossReferences, CrossReference>()
     .SaveTo<CrossReferenceApi>(o => o.Batch(200));     // POSTs batches to your service
