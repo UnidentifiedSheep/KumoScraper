@@ -1,6 +1,404 @@
-# Kumo
+# KumoScraper
 
-Targeted web scraping framework for .NET: typed pages, processors and resumable pipelines
-backed by PostgreSQL.
+Targeted web scraping for .NET: typed pages, processors and pipelines that survive restarts.
 
-> Work in progress. See [docs/design.md](docs/design.md) for the design.
+You describe **what a page is** (a class with properties over its HTML or JSON), **where to go next**
+(navigators) and **what to extract** (processors). Kumo fetches politely, keeps every response and every
+intermediate result in a database, and can resume a stopped run or reprocess stored pages without the network.
+
+> **Alpha.** The API may still change between versions.
+
+## Packages
+
+| Package | What it is |
+|---|---|
+| `KumoScraper` | The engine: pipelines, fetching, rate limits, retries, runner, HTML and JSON pages, file sinks |
+| `KumoScraper.Abstractions` | Contracts only: `Request`, `Page`, `IProcessor`, `ISink`, storage interfaces |
+| `KumoScraper.Storage.Sqlite` | Storage in a SQLite file or in memory |
+| `KumoScraper.Storage.EntityFramework` | Shared EF Core storage (comes with the SQLite package) |
+| `KumoScraper.Testing` | Build pages from saved files to test pages, navigators and processors without network |
+
+```bash
+dotnet add package KumoScraper --prerelease
+dotnet add package KumoScraper.Storage.Sqlite --prerelease
+```
+
+Requires .NET 10. Assemblies and namespaces are `Kumo.*`.
+
+## Quick start
+
+### 1. Pages
+
+A page type knows how to read one kind of page: its selectors, its layout. The HTML is parsed on the first
+property you read, so a page whose properties nobody reads is never parsed.
+
+```csharp
+using Kumo.Pages.Html;
+
+public sealed class ListingPage : HtmlPage
+{
+    public string Category => Document.RequiredText("h1.page-header");
+
+    public IEnumerable<string> ProductLinks => Document.Links(".thumbnail a.title");
+
+    public string? NextPage => Document.Link("a.page-link[rel=next]");
+}
+
+public sealed class ProductPage : HtmlPage
+{
+    public string Title => Document.RequiredText(".caption .title");
+
+    public decimal Price => Document.RequiredNumber(".caption .price");
+
+    // the listing this product was found on
+    public string? Category => ParentAs<ListingPage>()?.Category;
+}
+```
+
+`RequiredText` / `RequiredNumber` throw `MissingElementException` when the layout changed, so a broken
+page shows up in the run's failures instead of as empty data. For JSON APIs derive from `JsonPage<T>`.
+
+### 2. Navigators: where to go next
+
+A navigator turns a page into requests. Relative links are resolved against the page.
+
+```csharp
+using System.Runtime.CompilerServices;
+using Kumo.Abstractions.Http;
+using Kumo.Abstractions.Processing;
+
+public sealed class ListingLinks : IProcessor<ListingPage, Request>
+{
+    public async IAsyncEnumerable<Request> ProcessAsync(ListingPage page, [EnumeratorCancellation] CancellationToken ct)
+    {
+        foreach (var href in page.ProductLinks)
+            yield return Request.Get<ProductPage>(href);
+
+        if (page.NextPage is { } next)
+            yield return Request.Get<ListingPage>(next);
+
+        await Task.CompletedTask;
+    }
+}
+```
+
+The page type in `Request.Get<TPage>` decides which page class the response becomes and which steps see it.
+The same request is never fetched twice within a run.
+
+### 3. Processors: what to extract
+
+```csharp
+public sealed record Product(string Title, decimal Price, string? Category, string Url);
+
+public sealed class ProductProcessor : IProcessor<ProductPage, Product>
+{
+    public async IAsyncEnumerable<Product> ProcessAsync(ProductPage page, [EnumeratorCancellation] CancellationToken ct)
+    {
+        yield return new Product(page.Title, page.Price, page.Category, page.Url.ToString());
+        await Task.CompletedTask;
+    }
+}
+```
+
+Processors, navigators and sinks are created from DI, so they can take services in their constructors.
+
+#### Why a processor, if the page already has the values?
+
+Take one part page:
+
+```html
+<h1>Brake pad set</h1>
+<span class="sku">SEM-007</span>
+<span class="price">€ 1.234,50</span>
+<table class="oem">
+  <tr><td>MAN</td><td>81.50820-6043</td></tr>
+  <tr><td>MERCEDES</td><td>A 001 420 30 20</td></tr>
+</table>
+```
+
+The **page** only knows where things are on it; it reads them as the site shows them:
+
+```csharp
+public sealed class PartPage : HtmlPage
+{
+    public string Sku => Document.RequiredText(".sku");
+    public string? PriceText => Document.QuerySelector(".price")?.TextContent;
+    public IEnumerable<(string Brand, string Number)> Oem
+        => Document.QuerySelectorAll("table.oem tr").Select(r => (r.Children[0].TextContent, r.Children[1].TextContent));
+}
+```
+
+The **processor** does the work a page cannot: it normalizes, checks the values against your own data
+through services from DI, enriches them and decides what is not worth keeping:
+
+```csharp
+public sealed record CrossReference(Guid PartId, string Sku, string Brand, string OemNumber, decimal PriceUsd);
+
+public sealed class CrossReferences(
+    IBrandDirectory brands,      // "MERCEDES", "Mercedes-Benz", "DB" → one brand
+    IPartCatalog catalog,        // your parts, by brand and OEM number
+    ICurrencyRates rates) : IProcessor<PartPage, CrossReference>
+{
+    public async IAsyncEnumerable<CrossReference> ProcessAsync(PartPage page, [EnumeratorCancellation] CancellationToken ct)
+    {
+        var usd = await rates.ToUsdAsync(ParseEuro(page.PriceText), ct);
+
+        foreach (var (brandText, numberText) in page.Oem)
+        {
+            var brand = await brands.ResolveAsync(brandText, ct);
+            var number = new string([.. numberText.Where(char.IsLetterOrDigit)]).ToUpperInvariant();
+
+            // a number nobody of ours sells is not worth a record
+            if (await catalog.FindAsync(brand, number, ct) is not { } part)
+                continue;
+
+            yield return new CrossReference(part.Id, page.Sku, brand, number, usd);
+        }
+    }
+
+    private static decimal ParseEuro(string? text)
+        => decimal.Parse(text?.TrimStart('€', ' ') ?? throw new FormatException("no price"), NumberStyles.Number, CultureInfo.GetCultureInfo("de-DE"));
+}
+```
+
+A processor may call anything, not only to read: notify a service, push a metric, hit a webhook. Keep in mind
+that it may run again for the same page (a retry, a restart after a crash, a reprocess), and that by default
+a failing processor skips the page. So:
+
+- a side effect you do not mind sending twice or losing (a metric, "saw part X") fits in the processor;
+- one that must arrive, and preferably once (an order, an event for another system), belongs in a **sink**:
+  it retries by default, gets batches and an `Origin.Key` to deduplicate;
+- "the run went fine" is a sink's `CompleteAsync` (once, and only on success) or your code after `RunAsync`.
+
+```csharp
+shop.Process<CrossReferences, CrossReference>()
+    .SaveTo<CrossReferenceApi>(o => o.Batch(200));     // POSTs batches to your service
+```
+
+From the page above, with both OEM numbers in your catalog:
+
+```
+PartId                                Sku      Brand     OemNumber    PriceUsd
+3f2c…  (your MAN part)                SEM-007  MAN       81508206043  1345.61
+9a71…  (your Mercedes-Benz part)      SEM-007  MERCEDES  A0014203020  1345.61
+```
+
+What this buys you:
+
+- **Fix the logic, not the crawl.** A brand mapping was wrong? Fix it and run
+  `ReprocessAsync(runId, from: nameof(CrossReferences))`: the records are rebuilt from the stored pages,
+  the site is not fetched again.
+- **A failure costs one page of one step.** A price the parser does not understand, or a catalog that timed
+  out, puts that page in the run's failures; other pages and other steps go on.
+- **Several readings of the same pages.** Another processor over `PartPage` (say, price history) is a step of
+  its own, with its own offset, failures and reprocessing.
+- **The page stays a thin map of the layout**, easy to fix when the site changes, and testable on a saved file.
+
+#### Raw responses
+
+Every page also carries what came over the wire: `page.Response` (status, headers, final URL after
+redirects, fetch time, the request) and `page.Body` (the bytes). For a processor that needs nothing parsed,
+derive the page type from `Page` itself:
+
+```csharp
+public sealed class Pdf : Page;     // no parser: Body is the raw file
+
+public sealed class PdfArchive : IProcessor<Pdf, StoredFile>
+{
+    public async IAsyncEnumerable<StoredFile> ProcessAsync(Pdf page, [EnumeratorCancellation] CancellationToken ct)
+    {
+        yield return new StoredFile(page.Url.ToString(), page.Response.Headers.GetValueOrDefault("Content-Type"), page.Body.ToArray());
+        await Task.CompletedTask;
+    }
+}
+```
+
+### 4. The pipeline
+
+```csharp
+using Kumo.Pipelines;
+using Kumo.Sinks;
+
+public sealed class ShopPipeline : IPipelineDefinition
+{
+    // stored with the runs: keep it when you rename the class
+    public string StableName => "shop";
+
+    public void Define(PipelineBuilder p)
+    {
+        var shop = p.Site("shop", s => s.Start<ListingPage>("https://shop.example/laptops"));
+
+        shop.Navigate<ListingLinks>();
+
+        shop.Process<ProductProcessor, Product>()
+            .SaveTo(new CsvSink<Product>("products.csv"));
+    }
+}
+```
+
+### 5. Run it
+
+```csharp
+using Kumo.Running;
+using Kumo.Storage.EntityFramework;
+using Kumo.Storage.Sqlite;
+using Microsoft.Extensions.Hosting;
+
+var builder = Host.CreateApplicationBuilder(args);
+builder.Services
+    .AddKumoSqlite("shop.db")
+    .AddKumo(k => k
+        .AddPipeline<ShopPipeline>()
+        .RunOnStart<ShopPipeline>(o => o.StopApplicationWhenDone = true));
+
+using var host = builder.Build();
+await host.Services.MigrateKumoAsync();
+await host.RunAsync();   // Ctrl+C stops the run; the next start resumes it
+```
+
+Without a host, ask for the runner yourself:
+
+```csharp
+var runner = provider.GetRequiredService<IKumoRunner>();
+var run = await runner.RunAsync<ShopPipeline>();
+```
+
+## How it works
+
+- **Sites and queues.** Each site has its own queue in the database, its own HTTP settings and rate limits.
+  Requests are leased, so a crashed process loses nothing: its leases expire and the requests come back.
+- **Journals.** Every fetched page and every item a processor produces is appended to a journal; each step
+  reads its source journal from its own offset. A step's output and its offset are committed together.
+- **Waiting or streaming.** By default a step starts when its source is complete (the whole site is crawled,
+  the previous step is done). `o => o.Streaming()` makes it take entries as they arrive.
+- **Delivery to sinks is at-least-once.** After a crash a batch may be written again with the same
+  `ItemOrigin.Key`, so write with an upsert.
+
+## Common tasks
+
+### Steps
+
+```csharp
+shop.Process<ProductProcessor, Product>(o => o
+    .Named("products-v2")       // stable step name; also [KumoStep("...")] on the class
+    .WithParents(2)             // load the parent and grandparent pages
+    .Streaming()
+    .Parallelism(4));           // four workers, each on its share of the journal
+
+// small steps as lambdas; a name is required
+shop.Select("prices", (ProductPage page) => new Price(page.Title, page.Price))
+    .Where("cheap", price => price.Value < 100)
+    .SaveTo(new CsvSink<Price>("cheap.csv"));
+```
+
+### A site fed by another step
+
+```csharp
+var links = p.Site("catalog", s => s.Start<CatalogPage>(url)).Select("links", (CatalogPage c) => new Link(c.Url));
+
+p.Site("cards")
+    .StartFrom(links, l => Request.Get<CardPage>(l.Href))
+    .Process<CardProcessor, Card>()
+    .SaveTo(cards);
+```
+
+### Sites: politeness, retries, blocks
+
+```csharp
+p.Site("shop", s =>
+{
+    s.MaxConcurrency = 4;
+    s.Timeout = TimeSpan.FromSeconds(30);
+    s.Headers["Accept-Language"] = "en";
+    s.SetProxies("proxies.json");          // [{ "address": "http://1.2.3.4:8080", "user": "u", "password": "p" }]
+    s.SetUserAgents("agents.json");        // ["Mozilla/5.0 ...", ...]
+    s.UseClassifier<DefaultResponseClassifier>()
+     .UseClassifier<CaptchaIsBlock>();     // your own rules on top of the defaults
+});
+
+builder.Services.AddSingleton(new DomainRateLimiterOptions { MinDelay = TimeSpan.FromSeconds(1) });
+```
+
+By default 2xx is accepted, 5xx and network errors are retried with backoff, 429 pauses the host,
+404 and 410 are rejected. A classifier can turn any response into `Accept`, `Retry`, `Blocked`,
+`Reject` or `Fail`:
+
+```csharp
+public sealed class CaptchaIsBlock : IResponseClassifier
+{
+    public ResponseVerdict Classify(FetchOutcome o)
+        => o.Response is { } r && Encoding.UTF8.GetString(r.Body.Span).Contains("g-recaptcha")
+            ? ResponseVerdict.Blocked("captcha")
+            : o.Verdict;
+}
+```
+
+### Sinks
+
+```csharp
+items.SaveTo(new JsonLinesSink<Product>("products.jsonl"));
+items.SaveTo(new CsvSink<Product>("products.csv"));
+items.SaveTo<PostgresProductSink>(o => o.Batch(500));
+```
+
+File sinks write a run into `{path}.{run}.part` and replace the file only when the run finishes well.
+Your own sink gets batches; `ItemSink<T>` is there for one item at a time:
+
+```csharp
+public sealed class PostgresProductSink(NpgsqlDataSource db) : ISink<Product>
+{
+    public async ValueTask WriteAsync(IReadOnlyList<SinkItem<Product>> batch, CancellationToken ct) { /* upsert */ }
+
+    // called once when the run finishes well; not after a failure
+    public ValueTask CompleteAsync(SinkCompletion completion, CancellationToken ct) => default;
+}
+```
+
+### Resume, reprocess, keep
+
+```csharp
+await runner.ResumeAsync<ShopPipeline>();                      // the latest run, where it stopped
+await runner.ReprocessAsync(runId);                            // a step you added catches up on stored pages
+await runner.ReprocessAsync(runId, from: "products-v2");       // that step and everything after it, again
+var stats = await runner.GetStatsAsync(runId);
+
+p.KeepLastRuns(10).KeepFor(TimeSpan.FromDays(30));            // cleaned in the background
+await runner.PinAsync(runId);                                  // never cleaned
+```
+
+### Failures
+
+A bad page does not stop a run: by default a processor skips the entry and records it in the run's
+failures, a sink retries and then stops the run (it can be resumed), storage errors are retried.
+Replace the policy with your own `IKumoExceptionHandler`:
+
+```csharp
+builder.Services.AddSingleton<IKumoExceptionHandler, MyHandler>();
+```
+
+## Testing
+
+`KumoScraper.Testing` builds pages from saved responses, so pages, navigators and processors are tested
+without network:
+
+```csharp
+using Kumo.Tests.Base;
+
+var page = Page.FromFile<ProductPage>("Fixtures/product.html", "https://shop.example/p/31");
+
+Assert.Equal(416.99m, page.Price);
+
+var products = await new ProductProcessor().ProcessAsync(page, ct).ToListAsync(ct);
+```
+
+`AddKumoSqliteInMemory()` and `SiteOptions.SetHttpHandler(...)` run a whole pipeline in a test against
+saved pages; see `src/Kumo.Samples.Shop.Tests`.
+
+## More
+
+- [Design](docs/design.md): every rule and the reasons behind it.
+- `src/Kumo.Samples.Shop`: a complete pipeline over a test shop, with tests on saved pages.
+
+## License
+
+MIT
