@@ -1,11 +1,12 @@
 using Kumo.Storage.EntityFramework;
+using Kumo.Storage.Sqlite;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.Extensions.Configuration;
-using Microsoft.Extensions.DependencyInjection;
 
-namespace Kumo.Storage.Sqlite;
+// The usual home of AddXxx methods: found with no extra using.
+namespace Microsoft.Extensions.DependencyInjection;
 
 /// <summary>Run <c>MigrateKumoAsync</c> at startup.</summary>
 public static class KumoSqliteServices

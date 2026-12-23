@@ -15,7 +15,8 @@ public sealed class RequestSerializer(TypeRegistry types)
 			request.Method,
 			request.Headers,
 			request.Body.IsEmpty ? null : request.Body.ToArray(),
-			request.Priority);
+			request.Priority,
+			request.Meta);
 
 		return JsonSerializer.SerializeToUtf8Bytes(dto, JsonSerializerOptions.Web);
 	}
@@ -33,6 +34,7 @@ public sealed class RequestSerializer(TypeRegistry types)
 			Headers = dto.Headers,
 			Body = dto.Body,
 			Priority = dto.Priority,
+			Meta = dto.Meta,
 		};
 	}
 
@@ -42,5 +44,6 @@ public sealed class RequestSerializer(TypeRegistry types)
 		string Method,
 		IReadOnlyDictionary<string, string>? Headers,
 		byte[]? Body,
-		int Priority);
+		int Priority,
+		IReadOnlyDictionary<string, string>? Meta = null);
 }

@@ -96,9 +96,9 @@ internal static class SiteFetcherFactory
 		var rate = site.HostRate ?? defaults.HostRate;
 		var longest = rate.Interval * (1 + rate.Jitter);
 		if (site.Limiter != typeof(DomainRateLimiter) || longest <= TimeSpan.Zero)
-			return site.MaxConcurrency;
+			return site.Workers;
 
 		var fit = 1 + (int)Math.Floor((site.LeaseFor - site.Timeout) / longest);
-		return Math.Min(site.MaxConcurrency, fit);
+		return Math.Min(site.Workers, fit);
 	}
 }

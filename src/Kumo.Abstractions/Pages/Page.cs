@@ -9,6 +9,8 @@ public abstract class Page : IDisposable
 	private const DynamicallyAccessedMemberTypes Ctor =
 		DynamicallyAccessedMemberTypes.PublicParameterlessConstructor;
 
+	private static readonly IReadOnlyDictionary<string, string> NoMeta = new Dictionary<string, string>();
+
 	private Response? _response;
 	private bool _ownsParent;
 
@@ -20,6 +22,9 @@ public abstract class Page : IDisposable
 	public Uri Url => Response.Url;
 
 	public ReadOnlyMemory<byte> Body => Response.Body;
+
+	/// <summary>What the request that brought this page carried (<c>Request.With</c>).</summary>
+	public IReadOnlyDictionary<string, string> Meta => Response.Request.Meta ?? NoMeta;
 
 	public TPage? ParentAs<TPage>() where TPage : Page => Parent as TPage;
 

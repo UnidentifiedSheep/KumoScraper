@@ -13,7 +13,7 @@ public sealed class SiteFetcherPoolTests
 	[Fact]
 	public async Task Slow_request_holds_only_its_own_worker()
 	{
-		await using var bench = await FetchingBench.CreateAsync(b => b.Options.MaxConcurrency = 2);
+		await using var bench = await FetchingBench.CreateAsync(b => b.Options.Workers = 2);
 		var gate = new TaskCompletionSource();
 		bench.Http.On("https://shop.test/slow", async (request, token) =>
 		{
@@ -40,7 +40,7 @@ public sealed class SiteFetcherPoolTests
 	[Fact]
 	public async Task Never_more_downloads_at_once_than_workers()
 	{
-		await using var bench = await FetchingBench.CreateAsync(b => b.Options.MaxConcurrency = 3);
+		await using var bench = await FetchingBench.CreateAsync(b => b.Options.Workers = 3);
 		var current = 0;
 		var peak = 0;
 		for (var i = 0; i < 20; i++)

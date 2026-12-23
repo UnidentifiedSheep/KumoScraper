@@ -97,7 +97,7 @@ internal sealed class KumoRunner(
 	{
 		try
 		{
-			return await new RunExecution(services, plan, run, mode).RunAsync(cancellationToken).ConfigureAwait(false);
+			return await new RunExecution(services, statistics, plan, run, mode).RunAsync(cancellationToken).ConfigureAwait(false);
 		}
 		finally
 		{

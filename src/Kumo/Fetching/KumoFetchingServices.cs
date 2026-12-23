@@ -1,10 +1,11 @@
 using Kumo.Abstractions.Http;
+using Kumo.Fetching;
 using Kumo.Fetching.Verdicts;
 using Kumo.Rotation;
-using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 
-namespace Kumo.Fetching;
+// The usual home of AddXxx methods: found with no extra using.
+namespace Microsoft.Extensions.DependencyInjection;
 
 public static class KumoFetchingServices
 {

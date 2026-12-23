@@ -17,4 +17,5 @@ internal sealed record ConsumerContext(
 	ILoggerFactory Logging,
 	FailurePolicy Failures,
 	Partition Partition,
-	string Pipeline);
+	string Pipeline,
+	RequestLimits Limits);

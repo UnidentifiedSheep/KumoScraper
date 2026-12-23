@@ -28,7 +28,8 @@ public sealed class SiteOptions
 
 	public TimeSpan Timeout { get; set; } = TimeSpan.FromSeconds(30);
 
-	public int MaxConcurrency { get; set; } = 4;
+	/// <summary>Requests of this site in progress at once; what a host sees is limited by <see cref="HostRate"/> and <see cref="HostConcurrency"/>.</summary>
+	public int Workers { get; set; } = 4;
 
 	/// <summary>Blocks do not count.</summary>
 	public int MaxAttempts { get; set; } = 5;
@@ -73,6 +74,19 @@ public sealed class SiteOptions
 
 	/// <summary>How often requests to one host may start through one proxy; a block through a proxy pauses only that proxy there.</summary>
 	public Rate? ProxyRate { get; set; }
+
+	/// <summary>At most this many requests in a run, e.g. for a trial run; the rest are dropped. Null: no limit.</summary>
+	public int? MaxRequests
+	{
+		get;
+		set
+		{
+			if (value is { } max)
+				ArgumentOutOfRangeException.ThrowIfLessThan(max, 1);
+
+			field = value;
+		}
+	}
 
 	/// <summary>None: requests go direct.</summary>
 	public Type? ProxyProvider { get; private set; }

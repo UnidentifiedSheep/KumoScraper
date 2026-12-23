@@ -12,6 +12,8 @@ public sealed class PipelineBuilder
 
 	public string Name { get; }
 
+	internal bool StreamsByDefault { get; private set; }
+
 	public SiteBuilder Site(string name, Action<SiteOptions>? configure = null)
 	{
 		if (_sites.Exists(s => s.Name == name))
@@ -35,6 +37,13 @@ public sealed class PipelineBuilder
 	{
 		ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(age, TimeSpan.Zero);
 		_retention = _retention with { KeepFor = age };
+		return this;
+	}
+
+	/// <summary>Every step reads as entries arrive unless it says <c>Waiting()</c>.</summary>
+	public PipelineBuilder Streaming()
+	{
+		StreamsByDefault = true;
 		return this;
 	}
 

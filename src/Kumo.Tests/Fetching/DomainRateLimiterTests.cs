@@ -167,7 +167,7 @@ public sealed class DomainRateLimiterTests
 	public void A_slow_pace_keeps_no_more_workers_than_fit_into_a_lease()
 	{
 		var defaults = new DomainRateLimiterOptions();
-		var site = new SiteOptions("shop") { MaxConcurrency = 8, Timeout = TimeSpan.FromSeconds(30) };
+		var site = new SiteOptions("shop") { Workers = 8, Timeout = TimeSpan.FromSeconds(30) };
 
 		Assert.Equal(8, SiteFetcherFactory.Workers(site, defaults));
 

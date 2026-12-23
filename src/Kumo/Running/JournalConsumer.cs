@@ -99,6 +99,7 @@ internal abstract class JournalConsumer : IAsyncDisposable
 		IReadOnlyList<NewRequest> requests,
 		CancellationToken cancellationToken)
 	{
+		requests = await Context.Limits.TrimAsync(runId, site, requests, cancellationToken).ConfigureAwait(false);
 		var transaction = await Context.Store.BeginAsync(runId, cancellationToken).ConfigureAwait(false);
 		await using (transaction.ConfigureAwait(false))
 		{

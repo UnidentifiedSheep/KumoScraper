@@ -1,9 +1,10 @@
 using Kumo.Abstractions.Storage;
+using Kumo.Storage.EntityFramework;
 using Microsoft.EntityFrameworkCore;
-using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 
-namespace Kumo.Storage.EntityFramework;
+// The usual home of AddXxx methods: found with no extra using.
+namespace Microsoft.Extensions.DependencyInjection;
 
 public static class KumoStorageServices
 {

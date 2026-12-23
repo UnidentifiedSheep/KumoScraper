@@ -3,12 +3,13 @@ using Kumo.Abstractions.Serialization;
 using Kumo.Failures;
 using Kumo.Fetching;
 using Kumo.Pipelines;
-using Microsoft.Extensions.DependencyInjection;
+using Kumo.Running;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Http;
 using Microsoft.Extensions.Options;
 
-namespace Kumo.Running;
+// The usual home of AddXxx methods: found with no extra using.
+namespace Microsoft.Extensions.DependencyInjection;
 
 public static class KumoServices
 {

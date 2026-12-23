@@ -63,8 +63,13 @@ internal sealed record FeedStep(string Name, StepSource Source, bool Streaming, 
 }
 
 /// <param name="OwnsSink">The runner created the sink and disposes it; a sink given as an instance belongs to the caller.</param>
-internal sealed record SinkStep(string Name, StepSource Source, bool Streaming, Func<IServiceProvider, object> CreateSink, bool OwnsSink)
-	: StepDefinition(Name, Source, 0, Streaming)
+internal sealed record SinkStep(
+	string Name,
+	StepSource Source,
+	int ParentDepth,
+	bool Streaming,
+	Func<IServiceProvider, object> CreateSink,
+	bool OwnsSink) : StepDefinition(Name, Source, ParentDepth, Streaming)
 {
 	public override IEnumerable<Type> Types => [Source.Type];
 
@@ -73,4 +78,7 @@ internal sealed record SinkStep(string Name, StepSource Source, bool Streaming, 
 	public int BatchSize { get; init; } = DefaultBatchSize;
 
 	public const int DefaultBatchSize = 100;
+
+	/// <summary>Pages carry their bodies, so fewer of them at a time.</summary>
+	public const int DefaultPageBatchSize = 10;
 }

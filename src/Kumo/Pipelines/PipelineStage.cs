@@ -83,7 +83,7 @@ public sealed class PipelineStage<T>
 	{
 		var source = StepSource.Output(_step, typeof(T));
 		options.EnsureNoBatch(name);
-		_pipeline.Add(new ProcessStep(name, source, options.DepthFor(name, source, 0), options.IsStreaming, declarer, create, typeof(TOutput))
+		_pipeline.Add(new ProcessStep(name, source, options.DepthFor(name, source, 0), options.StreamsIn(_pipeline), declarer, create, typeof(TOutput))
 		{
 			Parallelism = options.Degree,
 		});
@@ -93,8 +93,7 @@ public sealed class PipelineStage<T>
 	private void AddSink(string name, StepOptions options, Func<IServiceProvider, object> create, bool ownsSink)
 	{
 		var source = StepSource.Output(_step, typeof(T));
-		options.DepthFor(name, source, 0);
-		_pipeline.Add(new SinkStep(name, source, options.IsStreaming, create, ownsSink)
+		_pipeline.Add(new SinkStep(name, source, options.DepthFor(name, source, 0), options.StreamsIn(_pipeline), create, ownsSink)
 		{
 			Parallelism = options.Degree,
 			BatchSize = options.BatchSize ?? SinkStep.DefaultBatchSize,

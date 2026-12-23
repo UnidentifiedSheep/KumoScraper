@@ -157,7 +157,7 @@ public sealed class ParallelismTests
 	private static SiteOptions Configure(SiteOptions site, FakeHttp http)
 	{
 		site.PollInterval = Poll;
-		site.MaxConcurrency = 8;
+		site.Workers = 8;
 		return site.SetHttpHandler(() => new Shared(http));
 	}
 

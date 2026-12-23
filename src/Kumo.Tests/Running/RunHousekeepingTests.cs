@@ -108,6 +108,33 @@ public sealed class RunHousekeepingTests
 	}
 
 	[Fact]
+	public async Task A_long_run_logs_its_progress()
+	{
+		var logs = new LogCollector();
+		var gate = new TaskCompletionSource();
+		var http = new FakeHttp()
+			.On("https://shop.test/a", Ok("<h1>a</h1>"))
+			.On("https://shop.test/b", async (request, token) =>
+			{
+				await gate.Task.WaitAsync(token);
+				return await Ok("<h1>b</h1>")(request, token);
+			});
+		await using var provider = await BuildAsync(
+			p => p.Site(Site, s => Configure(s, http).Start<TitlePage>("https://shop.test/a").Start<TitlePage>("https://shop.test/b"))
+				.Select("titles", (TitlePage page) => new Title(page.Title))
+				.SaveTo(new TitleSink()),
+			services => services.AddLogging(b => b.AddProvider(logs)).AddSingleton(new KumoOptions { PollInterval = Poll, ProgressInterval = Poll * 2 }));
+
+		var run = provider.GetRequiredService<IKumoRunner>().RunAsync("test", Token);
+		while (!logs.Messages.Any(m => m.Contains("rps", StringComparison.Ordinal)))
+			await Task.Delay(10, Token);
+
+		gate.SetResult();
+		await run;
+		Assert.Contains(logs.Messages, m => m.Contains($"{Site} 1 done, 0 pending, 1 leased", StringComparison.Ordinal));
+	}
+
+	[Fact]
 	public async Task Unreadable_record_stops_the_run_without_moving_past_it()
 	{
 		var sink = new TitleSink();

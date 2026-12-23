@@ -32,6 +32,29 @@ internal sealed partial class RunStatistics(KumoPipelines pipelines, IKumoStore 
 		return new RunStats(run.Id, run.Pipeline, run.Status, duration, sites, steps, failures.Sum(f => f.Count));
 	}
 
+	/// <summary>One line at Information while the run goes on; never throws. Returns requests done so far, for the next rate.</summary>
+	public async Task<int> LogProgressAsync(Guid runId, TimeSpan elapsed, TimeSpan sinceLast, int doneBefore)
+	{
+		if (!_logger.IsEnabled(LogLevel.Information))
+			return doneBefore;
+
+		try
+		{
+			var stats = await GetAsync(runId, CancellationToken.None).ConfigureAwait(false);
+			var done = stats.Sites.Values.Sum(c => c.Done + c.Rejected + c.Failed);
+			var rps = sinceLast > TimeSpan.Zero ? (done - doneBefore) / sinceLast.TotalSeconds : 0;
+			var sites = string.Join("; ", stats.Sites.Select(s => $"{s.Key} {s.Value.Done} done, {s.Value.Pending} pending, {s.Value.Leased} leased, {s.Value.Failed} failed"));
+			var items = string.Join(", ", stats.Steps.Where(s => s.Output is not null).Select(s => $"{s.Name} {s.Output}"));
+			LogProgress(_logger, stats.RunId, stats.Pipeline, elapsed, sites, rps, items, stats.Failures);
+			return done;
+		}
+		catch (Exception e)
+		{
+			LogSummaryFailed(_logger, e, runId);
+			return doneBefore;
+		}
+	}
+
 	/// <summary>One line at Information; never throws, so it cannot change how the run ended.</summary>
 	public async Task LogSummaryAsync(Guid runId)
 	{
@@ -65,6 +88,19 @@ internal sealed partial class RunStatistics(KumoPipelines pipelines, IKumoStore 
 		int done,
 		int failed,
 		int rejected,
+		string items,
+		int failures);
+
+	[LoggerMessage(
+		Level = LogLevel.Information,
+		Message = "Run {RunId} of {Pipeline}: {Elapsed}; {Sites}; {Rps:0.#} rps; items: {Items}; failures {Failures}.")]
+	private static partial void LogProgress(
+		ILogger logger,
+		Guid runId,
+		string pipeline,
+		TimeSpan elapsed,
+		string sites,
+		double rps,
 		string items,
 		int failures);
 

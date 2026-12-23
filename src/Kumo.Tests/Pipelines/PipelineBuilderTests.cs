@@ -5,6 +5,7 @@ using Kumo.Pages.Html;
 using Kumo.Pipelines;
 using Kumo.Running;
 using Kumo.Sinks;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace Kumo.Tests.Pipelines;
 
@@ -212,6 +213,21 @@ public sealed class PipelineBuilderTests
 	}
 
 	[Fact]
+	public void A_pipeline_can_stream_by_default_and_a_step_can_still_wait()
+	{
+		var pipeline = Build(p =>
+		{
+			var shop = p.Streaming().Site("shop");
+			shop.Navigate<Links>();
+			var titles = shop.Process<TitleProcessor, Title>();
+			titles.Process<ShoutProcessor, Shout>(o => o.Waiting());
+			titles.SaveTo<TitleSink>();
+		});
+
+		Assert.Equal([true, true, false, true], pipeline.Steps.Select(s => s.Streaming));
+	}
+
+	[Fact]
 	public void Registered_types_are_in_the_registry()
 	{
 		var builder = new KumoBuilder().AddPipeline("test", p => p.Site("shop")).RegisterType<Unused>();
@@ -293,7 +309,7 @@ public sealed class PipelineBuilderTests
 	[Fact]
 	public void Add_kumo_twice_fails()
 	{
-		var services = new Microsoft.Extensions.DependencyInjection.ServiceCollection().AddKumo(k => k.AddPipeline("a", _ => { }));
+		var services = new ServiceCollection().AddKumo(k => k.AddPipeline("a", _ => { }));
 
 		Assert.Throws<InvalidOperationException>(() => services.AddKumo(k => k.AddPipeline("b", _ => { })));
 	}

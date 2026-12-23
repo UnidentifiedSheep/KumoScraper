@@ -57,7 +57,16 @@ internal sealed class SinkConsumer<T>(SinkStep step, ISink<T> sink, ConsumerCont
 		foreach (var entry in entries)
 			batch.Add(new SinkItem<T>(await LoadAsync<T>(runId, entry, cancellationToken).ConfigureAwait(false), new ItemOrigin(runId, Source, entry.Seq)));
 
-		await sink.WriteAsync(batch, cancellationToken).ConfigureAwait(false);
+		try
+		{
+			await sink.WriteAsync(batch, cancellationToken).ConfigureAwait(false);
+		}
+		finally
+		{
+			// Pages from a site's journal hold their bodies.
+			foreach (var item in batch)
+				(item.Item as IDisposable)?.Dispose();
+		}
 
 		// Once written, a stop must not cancel the commit: the batch would only be written again.
 		var transaction = await Context.Store.BeginAsync(runId, CancellationToken.None).ConfigureAwait(false);

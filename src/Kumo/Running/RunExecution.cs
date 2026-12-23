@@ -22,9 +22,13 @@ internal sealed partial class RunExecution
 	private readonly List<JournalConsumer> _consumers = [];
 	private readonly List<SiteFetcher> _fetchers = [];
 	private readonly List<Task> _loops = [];
+	private readonly RequestLimits _limits;
+	private readonly RunStatistics _statistics;
 
-	public RunExecution(RunServices services, PipelinePlan plan, RunInfo run, RunMode mode)
+	public RunExecution(RunServices services, RunStatistics statistics, PipelinePlan plan, RunInfo run, RunMode mode)
 	{
+		_statistics = statistics;
+		_limits = new RequestLimits(services.Store, plan.Sites, services.Logging.CreateLogger<RequestLimits>());
 		_services = services;
 		_plan = plan;
 		_run = run;
@@ -116,9 +120,12 @@ internal sealed partial class RunExecution
 	private async Task WaitUntilCompleteAsync(StageCompletion completion, CancellationToken cancellationToken)
 	{
 		var poll = _services.Options.PollInterval;
+		var progress = new Progress(_services.Time.GetUtcNow());
 		var failedReads = 0;
 		while (true)
 		{
+			await ReportProgressAsync(progress).ConfigureAwait(false);
+
 			if (_loops.FirstOrDefault(l => l.IsFaulted) is { } failed)
 				await failed.ConfigureAwait(false);
 
@@ -158,6 +165,17 @@ internal sealed partial class RunExecution
 	{
 		foreach (var consumer in _consumers.OfType<ICompletingConsumer>().DistinctBy(c => c.Sink, ReferenceEqualityComparer.Instance))
 			await consumer.CompleteAsync(_run.Id, cancellationToken).ConfigureAwait(false);
+	}
+
+	private async Task ReportProgressAsync(Progress progress)
+	{
+		var interval = _services.Options.ProgressInterval;
+		var now = _services.Time.GetUtcNow();
+		if (interval <= TimeSpan.Zero || now - progress.LastAt < interval)
+			return;
+
+		progress.Done = await _statistics.LogProgressAsync(_run.Id, now - progress.StartedAt, now - progress.LastAt, progress.Done).ConfigureAwait(false);
+		progress.LastAt = now;
 	}
 
 	// Never throws: whatever happens here, the run still gets its final status.
@@ -215,16 +233,25 @@ internal sealed partial class RunExecution
 			_services.Logging,
 			_failures,
 			partition,
-			_plan.Name);
+			_plan.Name,
+			_limits);
 
 	private async Task EnqueueStartAsync(CancellationToken cancellationToken)
 	{
+		// Trimmed before the transaction: trimming reads the store, which waits for an open transaction.
+		var starts = new List<(string Site, IReadOnlyList<NewRequest> Requests)>();
+		foreach (var site in _plan.Sites)
+		{
+			var requests = await _limits.TrimAsync(_run.Id, site.Name, [.. site.StartRequests.Select(r => new NewRequest(r))], cancellationToken)
+				.ConfigureAwait(false);
+			starts.Add((site.Name, requests));
+		}
+
 		var transaction = await Store.BeginAsync(_run.Id, cancellationToken).ConfigureAwait(false);
 		await using (transaction.ConfigureAwait(false))
 		{
-			foreach (var site in _plan.Sites)
-				await transaction.EnqueueAsync(site.Name, site.StartRequests.Select(r => new NewRequest(r)), cancellationToken)
-					.ConfigureAwait(false);
+			foreach (var (site, requests) in starts)
+				await transaction.EnqueueAsync(site, requests, cancellationToken).ConfigureAwait(false);
 
 			await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
 		}
@@ -257,4 +284,13 @@ internal sealed partial class RunExecution
 
 	[LoggerMessage(Level = LogLevel.Error, Message = "A loop of run {RunId} failed while the run was stopping.")]
 	private static partial void LogStopFailed(ILogger logger, Exception exception, Guid runId);
+
+	private sealed class Progress(DateTimeOffset startedAt)
+	{
+		public DateTimeOffset StartedAt { get; } = startedAt;
+
+		public DateTimeOffset LastAt { get; set; } = startedAt;
+
+		public int Done { get; set; }
+	}
 }

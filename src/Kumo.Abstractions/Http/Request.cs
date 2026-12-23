@@ -19,6 +19,9 @@ public sealed record Request
 	/// <summary>Higher is downloaded first.</summary>
 	public int Priority { get; init; }
 
+	/// <summary>Your own data carried to the page (<c>page.Meta</c>); not part of the fingerprint, so the first of two equal requests wins.</summary>
+	public IReadOnlyDictionary<string, string>? Meta { get; init; }
+
 	public static Request Get<TPage>(string url) where TPage : Page, new() => Get<TPage>(ToUri(url));
 
 	public static Request Get<TPage>(Uri url) where TPage : Page, new()
@@ -41,6 +44,16 @@ public sealed record Request
 
 	public static Request PostJson<TPage>(string url, object body) where TPage : Page, new()
 		=> Post<TPage>(url, JsonSerializer.SerializeToUtf8Bytes(body, JsonSerializerOptions.Web), "application/json");
+
+	/// <summary>A copy with <paramref name="key"/> set in <see cref="Meta"/>.</summary>
+	public Request With(string key, string value)
+	{
+		ArgumentException.ThrowIfNullOrWhiteSpace(key);
+		ArgumentNullException.ThrowIfNull(value);
+
+		var meta = new Dictionary<string, string>(Meta ?? new Dictionary<string, string>(), StringComparer.Ordinal) { [key] = value };
+		return this with { Meta = meta };
+	}
 
 	private static Uri ToUri(string url)
 	{

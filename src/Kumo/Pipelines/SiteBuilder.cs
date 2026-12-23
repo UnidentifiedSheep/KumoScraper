@@ -1,5 +1,6 @@
 using Kumo.Abstractions.Http;
 using Kumo.Abstractions.Pages;
+using Kumo.Abstractions.Processing;
 using Kumo.Fetching;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -53,6 +54,24 @@ public sealed class SiteBuilder
 		return AddFeed(source, requests, requests, configure);
 	}
 
+	/// <summary>Pages of this site straight into a sink, bodies and all: nothing is copied into a journal.</summary>
+	public SiteBuilder SaveTo<TPage>(ISink<TPage> sink, Action<StepOptions>? configure = null)
+		where TPage : Page
+	{
+		ArgumentNullException.ThrowIfNull(sink);
+
+		var options = StepOptions.Of(configure);
+		return AddPageSink<TPage>(options.NameOr(sink.GetType()), options, _ => sink, ownsSink: false);
+	}
+
+	public SiteBuilder SaveTo<TPage, TSink>(Action<StepOptions>? configure = null)
+		where TPage : Page
+		where TSink : class, ISink<TPage>
+	{
+		var options = StepOptions.Of(configure);
+		return AddPageSink<TPage>(options.NameOr(typeof(TSink)), options, services => ActivatorUtilities.CreateInstance<TSink>(services), ownsSink: true);
+	}
+
 	public PipelineStage<TOutput> Process<TProcessor, TOutput>(Action<StepOptions>? configure = null) where TProcessor : class
 	{
 		var page = ProcessorTypes.PageInput(typeof(TProcessor), typeof(TOutput))
@@ -86,6 +105,17 @@ public sealed class SiteBuilder
 		where TPage : Page
 		=> AddLambda<TPage, TOutput>(name, selector, configure, DelegateProcessors.SelectMany(selector));
 
+	private SiteBuilder AddPageSink<TPage>(string name, StepOptions options, Func<IServiceProvider, object> create, bool ownsSink)
+	{
+		var source = StepSource.Pages(Options.Name, typeof(TPage));
+		_pipeline.Add(new SinkStep(name, source, options.DepthFor(name, source, 0), options.StreamsIn(_pipeline), create, ownsSink)
+		{
+			Parallelism = options.Degree,
+			BatchSize = options.BatchSize ?? SinkStep.DefaultPageBatchSize,
+		});
+		return this;
+	}
+
 	private SiteBuilder AddFeed<T>(
 		PipelineStage<T> source,
 		Delegate lambda,
@@ -104,7 +134,7 @@ public sealed class SiteBuilder
 		_pipeline.Add(new FeedStep(
 			name,
 			from,
-			options.IsStreaming,
+			options.StreamsIn(_pipeline),
 			Options.Name,
 			lambda.Method.DeclaringType ?? typeof(T),
 			feed)
@@ -137,7 +167,7 @@ public sealed class SiteBuilder
 	{
 		var source = StepSource.Pages(Options.Name, page);
 		options.EnsureNoBatch(name);
-		_pipeline.Add(new ProcessStep(name, source, options.DepthFor(name, source, 1), options.IsStreaming, declarer, create, typeof(TOutput))
+		_pipeline.Add(new ProcessStep(name, source, options.DepthFor(name, source, 1), options.StreamsIn(_pipeline), declarer, create, typeof(TOutput))
 		{
 			Parallelism = options.Degree,
 		});

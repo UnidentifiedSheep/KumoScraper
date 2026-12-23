@@ -1,8 +1,6 @@
-using Kumo.Running;
 using Kumo.Samples.Shop;
 using Kumo.Sinks;
-using Kumo.Storage.EntityFramework;
-using Kumo.Storage.Sqlite;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 

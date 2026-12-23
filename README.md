@@ -27,7 +27,8 @@ Requires .NET 10. Assemblies and namespaces are `Kumo.*`:
 
 | Namespace | What you use from it |
 |---|---|
-| `Kumo.Running` | `AddKumo`, `IKumoRunner`, `KumoOptions`, `ResumeOptions` |
+| `Microsoft.Extensions.DependencyInjection` | `AddKumo`, `AddKumoSqlite`, `MigrateKumoAsync` |
+| `Kumo.Running` | `IKumoRunner`, `KumoOptions`, `ResumeOptions` |
 | `Kumo.Pipelines` | `IPipelineDefinition`, `PipelineBuilder`, `StepOptions` |
 | `Kumo.Pages.Html`, `Kumo.Pages.Json` | `HtmlPage`, `JsonPage<T>`, `RequiredText`, `Links`… |
 | `Kumo.Fetching` | `SiteOptions`, `DefaultResponseClassifier`, `DomainRateLimiterOptions` |
@@ -36,7 +37,6 @@ Requires .NET 10. Assemblies and namespaces are `Kumo.*`:
 | `Kumo.Abstractions.Pages` | `Page` |
 | `Kumo.Abstractions.Processing` | `IProcessor`, `ContextProcessor`, `ISink`, `SinkItem`, `ItemOrigin` |
 | `Kumo.Abstractions.Failures` | `IKumoExceptionHandler`, `FailureDecision` |
-| `Kumo.Storage.Sqlite`, `Kumo.Storage.EntityFramework` | `AddKumoSqlite`, `MigrateKumoAsync` |
 
 ## Quick start
 
@@ -295,9 +295,7 @@ A mistake in a definition (a name used twice, a missing service) stops the appli
 ### 5. Run it
 
 ```csharp
-using Kumo.Running;
-using Kumo.Storage.EntityFramework;
-using Kumo.Storage.Sqlite;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 
 var builder = Host.CreateApplicationBuilder(args);
@@ -312,12 +310,16 @@ await host.Services.MigrateKumoAsync();
 await host.RunAsync();   // Ctrl+C stops the run; the next start resumes it
 ```
 
+While a run goes on, a progress line is logged every minute (`KumoOptions.ProgressInterval`; zero turns it off):
+
+```
+Run 7f3a… of shop: 00:02:30; shop 1840 done, 9210 pending, 2 leased, 3 failed; 4.9 rps; items: ProductProcessor 1838; failures 3.
+```
+
 Without a host, ask for the runner yourself:
 
 ```csharp
 using Kumo.Running;
-using Kumo.Storage.EntityFramework;
-using Kumo.Storage.Sqlite;
 using Microsoft.Extensions.DependencyInjection;
 
 await using var provider = new ServiceCollection()
@@ -337,7 +339,8 @@ var run = await runner.RunAsync<ShopPipeline>();
 - **Journals.** Every fetched page and every item a processor produces is appended to a journal; each step
   reads its source journal from its own offset. A step's output and its offset are committed together.
 - **Waiting or streaming.** By default a step starts when its source is complete (the whole site is crawled,
-  the previous step is done). `o => o.Streaming()` makes it take entries as they arrive.
+  the previous step is done). `o => o.Streaming()` makes it take entries as they arrive; `p.Streaming()`
+  makes that the default for the whole pipeline, and `o => o.Waiting()` brings a step back to waiting.
 - **Delivery to sinks is at-least-once.** After a crash a batch may be written again with the same
   `ItemOrigin.Key`, so write with an upsert.
 
@@ -352,11 +355,27 @@ shop.Process<ProductProcessor, Product>(o => o
     .Streaming()
     .Parallelism(4));           // four workers, each on its share of the journal
 
+p.Streaming();                  // every step of the pipeline streams unless it says o.Waiting()
+
 // small steps as lambdas; a name is required
 shop.Select("prices", (ProductPage page) => new Price(page.Title, page.Price))
     .Where("cheap", price => price.Value < 100)
     .SaveTo(new CsvSink<Price>("cheap.csv"));
 ```
+
+### Data on a request
+
+A request can carry data of your own to the page it brings, like Scrapy's `meta`:
+
+```csharp
+yield return Request.Get<ImagePage>(product.ImageUrl).With("sku", product.Sku);
+
+// later, on the page: in a processor, a navigator or a sink
+var sku = page.Meta["sku"];
+```
+
+The data is stored with the request, so it survives restarts and reprocessing. It is not part of the
+request's identity: the same URL with other data is the same request, and the first one wins.
 
 ### A site fed by another step
 
@@ -382,13 +401,14 @@ p.Site("shop", s =>
     s.HostRate = Rate.PerSecond(2);        // to one host; jittered ±10% by default, WithJitter(0) for an even pace
     s.HostConcurrency = 2;                 // requests to one host at once
     s.ProxyRate = Rate.PerMinute(20);      // through one proxy to one host; a block then pauses only that proxy
-    s.MaxConcurrency = 4;
+    s.Workers = 4;                         // requests of this site in progress at once (not what a host sees)
+    s.MaxRequests = 200;                   // a trial run: the site takes no more requests, the rest are dropped
     s.Timeout = TimeSpan.FromSeconds(30);
     s.Headers["Accept-Language"] = "en";
     s.SetProxies("proxies.json");          // [{ "address": "http://1.2.3.4:8080", "user": "u", "password": "p" }]
     s.SetUserAgents("agents.json");        // ["Mozilla/5.0 ...", ...]
-    s.UseClassifier<DefaultResponseClassifier>()
-     .UseClassifier<CaptchaIsBlock>();     // your own rules on top of the defaults
+    s.UseClassifier<DefaultResponseClassifier>()  // a chain of your own replaces the defaults: put them first to keep them
+     .UseClassifier<CaptchaIsBlock>();
 });
 
 // defaults for sites that set no limits
@@ -396,11 +416,15 @@ builder.Services.AddSingleton(new DomainRateLimiterOptions { MinDelay = TimeSpan
 ```
 
 Limits belong to the server: they apply per host and are shared by every site of the process, and when two
-sites hit the same host, the stricter settings win.
+sites hit the same host, the stricter settings win. Unless set, a host gets **1 request per second and 2 at a
+time**; that is why 4 workers against one host still make about 1 rps — set `HostRate` for more.
 
 By default 2xx is accepted, 5xx and network errors are retried with backoff, 429 pauses the host,
-404 and 410 are rejected. A classifier can turn any response into `Accept`, `Retry`, `Blocked`,
-`Reject` or `Fail`:
+404 and 410 are rejected, any other status fails the request. A classifier can turn any response into
+`Accept`, `Retry`, `Blocked`, `Reject` or `Fail`. Classifiers run as a chain, each one seeing the verdict
+before it. **A site with no classifiers uses `DefaultResponseClassifier` alone; once you add your own, the chain
+is only what you add**, so put `DefaultResponseClassifier` first to keep the default rules (an API that
+answers 401 with data needs a rule of its own either way):
 
 ```csharp
 using System.Text;
@@ -424,6 +448,17 @@ items.SaveTo<PostgresProductSink>(o => o.Batch(500));
 ```
 
 File sinks write a run into `{path}.{run}.part` and replace the file only when the run finishes well.
+
+Pages can go to a sink straight from the site, bodies and all, with nothing copied into a journal — for
+images, PDFs, archives of raw HTML:
+
+```csharp
+site.SaveTo(new BodyFilesSink<ImagePage>("output/images", page => $"{page.Meta["sku"]}.jpg"));
+site.SaveTo<ImagePage, MyImageSink>();      // your own ISink<ImagePage> gets the pages
+```
+
+`BodyFilesSink` writes each body into its own file, whole or not at all; a name may not lead out of the
+directory.
 Your own sink gets batches; `ItemSink<T>` is there for one item at a time:
 
 ```csharp

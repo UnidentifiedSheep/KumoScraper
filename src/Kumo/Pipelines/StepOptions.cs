@@ -8,7 +8,7 @@ public sealed class StepOptions
 
 	internal int? ParentDepth { get; private set; }
 
-	internal bool IsStreaming { get; private set; }
+	private bool? _streaming;
 
 	internal int Degree { get; private set; } = 1;
 
@@ -33,7 +33,14 @@ public sealed class StepOptions
 	/// <summary>Read entries as they arrive instead of waiting until the source is complete.</summary>
 	public StepOptions Streaming()
 	{
-		IsStreaming = true;
+		_streaming = true;
+		return this;
+	}
+
+	/// <summary>Wait until the source is complete, also in a pipeline that streams by default.</summary>
+	public StepOptions Waiting()
+	{
+		_streaming = false;
 		return this;
 	}
 
@@ -62,6 +69,8 @@ public sealed class StepOptions
 	}
 
 	internal string NameOr(Type type) => Name ?? StepNames.Of(type);
+
+	internal bool StreamsIn(PipelineBuilder pipeline) => _streaming ?? pipeline.StreamsByDefault;
 
 	internal int DepthFor(string step, StepSource source, int pagesDefault)
 	{
