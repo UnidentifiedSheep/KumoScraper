@@ -58,12 +58,18 @@ public sealed class KumoRetentionServiceTests
 	}
 
 	[Fact]
-	public void Without_retention_no_service_is_added()
-		=> Assert.DoesNotContain(
-			new ServiceCollection().AddKumo(k => k.AddPipeline("test", p => p.Site("shop"))),
-			d => d.ImplementationType?.Name == "KumoRetentionService");
+	public async Task Without_retention_the_service_has_nothing_to_do()
+	{
+		using var host = await BuildAsync(keepLastRuns: null);
+		var retention = host.Services.GetServices<IHostedService>().OfType<BackgroundService>().Single(s => s.GetType().Name == "KumoRetentionService");
 
-	private static async Task<IHost> BuildAsync(int keepLastRuns)
+		await host.StartAsync(Token);
+
+		await retention.ExecuteTask!.WaitAsync(TimeSpan.FromSeconds(5), Token);
+		await host.StopAsync(Token);
+	}
+
+	private static async Task<IHost> BuildAsync(int? keepLastRuns)
 	{
 		var http = new FakeHttp().On("https://shop.test/a", Ok("<h1>a</h1>"));
 		var builder = Host.CreateApplicationBuilder();
@@ -71,8 +77,7 @@ public sealed class KumoRetentionServiceTests
 			.AddSingleton(new KumoOptions { PollInterval = Poll, RetentionInterval = TimeSpan.FromDays(1) })
 			.AddSingleton(new DomainRateLimiterOptions { MinDelay = TimeSpan.Zero })
 			.AddKumoSqliteInMemory()
-			.AddKumo(k => k.AddPipeline("test", p => p
-				.KeepLastRuns(keepLastRuns)
+			.AddKumo(k => k.AddPipeline("test", p => (keepLastRuns is { } keep ? p.KeepLastRuns(keep) : p)
 				.Site("shop", s =>
 				{
 					s.PollInterval = Poll;

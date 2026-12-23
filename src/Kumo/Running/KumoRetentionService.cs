@@ -17,11 +17,15 @@ internal sealed partial class KumoRetentionService(
 
 	protected override async Task ExecuteAsync(CancellationToken stoppingToken)
 	{
+		var kept = pipelines.All.Where(p => p.Retention.IsSet).Select(p => p.Name).ToList();
+		if (kept.Count == 0)
+			return;
+
 		var wake = options.RetentionInterval < MaxWake ? options.RetentionInterval : MaxWake;
 		while (true)
 		{
-			foreach (var pipeline in pipelines.All.Where(p => p.Retention.IsSet))
-				await CleanupIfDueAsync(pipeline.Name, stoppingToken).ConfigureAwait(false);
+			foreach (var pipeline in kept)
+				await CleanupIfDueAsync(pipeline, stoppingToken).ConfigureAwait(false);
 
 			await Task.Delay(wake, time, stoppingToken).ConfigureAwait(false);
 		}

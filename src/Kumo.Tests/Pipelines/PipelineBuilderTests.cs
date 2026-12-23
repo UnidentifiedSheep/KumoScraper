@@ -30,7 +30,7 @@ public sealed class PipelineBuilderTests
 			p.Site("shop");
 			p.Site("shop");
 		}));
-		Assert.Throws<ArgumentException>(() => new KumoBuilder().AddPipeline("a", _ => { }).AddPipeline("a", _ => { }));
+		Assert.Throws<ArgumentException>(() => new KumoBuilder().AddPipeline("a", _ => { }).AddPipeline("a", _ => { }).Build());
 	}
 
 	[Fact]
@@ -282,11 +282,11 @@ public sealed class PipelineBuilderTests
 	[Fact]
 	public void Stable_names_must_be_unique_whoever_takes_them()
 	{
-		var error = Assert.Throws<ArgumentException>(() => new KumoBuilder().AddPipeline<ShopDefinition>().AddPipeline(new NamedDefinition("shop-v1")));
+		var error = Assert.Throws<ArgumentException>(() => new KumoBuilder().AddPipeline<ShopDefinition>().AddPipeline(new NamedDefinition("shop-v1")).Build());
 		Assert.Contains("already taken by ShopDefinition", error.Message, StringComparison.Ordinal);
 
-		Assert.Throws<ArgumentException>(() => new KumoBuilder().AddPipeline("shop-v1", _ => { }).AddPipeline<ShopDefinition>());
-		Assert.Throws<ArgumentException>(() => new KumoBuilder().AddPipeline<ShopDefinition>().AddPipeline<ShopDefinition>());
+		Assert.Throws<ArgumentException>(() => new KumoBuilder().AddPipeline("shop-v1", _ => { }).AddPipeline<ShopDefinition>().Build());
+		Assert.Throws<ArgumentException>(() => new KumoBuilder().AddPipeline<ShopDefinition>().AddPipeline<ShopDefinition>().Build());
 		Assert.Throws<ArgumentException>(() => new KumoBuilder().AddPipeline<ShopDefinition>().RunOnStart<UnusedDefinition>().Build());
 	}
 

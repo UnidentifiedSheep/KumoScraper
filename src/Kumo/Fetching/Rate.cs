@@ -11,7 +11,7 @@ public readonly record struct Rate
 		Jitter = jitter;
 	}
 
-	public static Rate Unlimited { get; }
+	public static Rate Unlimited { get; } = new(TimeSpan.Zero, 0);
 
 	public TimeSpan Interval { get; }
 

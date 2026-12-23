@@ -271,6 +271,27 @@ public sealed class ShopPipeline : IPipelineDefinition
 }
 ```
 
+`AddPipeline<ShopPipeline>()` creates the definition from DI when the pipelines are first needed (the host
+starts, the first run), so its constructor can take configuration, options or other singletons:
+
+```csharp
+public sealed class ShopPipeline(IConfiguration configuration) : IPipelineDefinition
+{
+    public string StableName => "shop";
+
+    public void Define(PipelineBuilder p)
+        => p.Site("shop", s =>
+            {
+                s.Start<ListingPage>(configuration["Shop:Start"]!);
+                s.HostRate = Rate.PerSecond(configuration.GetValue("Shop:Rps", 1.0));
+            })
+            .Process<ProductProcessor, Product>()
+            .SaveTo(new CsvSink<Product>(configuration["Shop:Output"] ?? "products.csv"));
+}
+```
+
+A mistake in a definition (a name used twice, a missing service) stops the application at start.
+
 ### 5. Run it
 
 ```csharp

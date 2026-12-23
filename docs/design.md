@@ -549,7 +549,7 @@ public sealed class AutopartsPipeline : IPipelineDefinition
 }
 
 services.AddKumo(k => k
-    .AddPipeline<AutopartsPipeline>()            // или AddPipeline(new ShopPipeline(sink)) с параметрами
+    .AddPipeline<AutopartsPipeline>()            // из DI: конструктор может принять IConfiguration, IOptions<T>…
     .RunOnStart<AutopartsPipeline>());
 
 await runner.RunAsync<AutopartsPipeline>();      // так же ResumeAsync<T>, CleanupAsync<T>
@@ -558,8 +558,12 @@ await runner.RunAsync<AutopartsPipeline>();      // так же ResumeAsync<T>, 
   Один класс может задать несколько пайплайнов (`AddPipeline(new SupplierPipeline("a"))`,
   `AddPipeline(new SupplierPipeline("b"))`); тогда `RunAsync<T>` и `RunOnStart<T>` — ошибка
   неоднозначности, запуск по имени. `RunAsync<T>` для незарегистрированного типа — ошибка.
-- `Define` вызывается при регистрации сервисов, провайдера ещё нет: определение описывает схему,
-  зависимости из DI получают процессоры и sink'и.
+- **Пайплайны описываются из готового провайдера**, при первом обращении (старт хоста, первый `RunAsync`):
+  `AddKumo` только запоминает объявления. Поэтому `AddPipeline<T>()` создаёт определение через DI — его
+  конструктор может принять конфигурацию, `IOptions<T>`, синглтоны (scoped — нет: определение живёт весь
+  процесс), и создаётся оно один раз. Ошибки описания (повтор имён, циклы, `RunOnStart` на неизвестный
+  пайплайн, нет зависимости) всплывают при старте приложения, а не в `AddKumo`. `AddPipeline(instance)` —
+  для определения, собранного вручную. HTTP-клиенты сайтов настраиваются лениво, по тем же описаниям.
 
 ### Запуск
 

@@ -156,8 +156,12 @@ public sealed class KumoHostedServiceTests : IDisposable
 	[Fact]
 	public void Run_on_start_names_an_added_pipeline_once()
 	{
-		Assert.Throws<ArgumentException>(() => new ServiceCollection().AddKumo(k => k.AddPipeline("a", _ => { }).RunOnStart("b")));
-		Assert.Throws<ArgumentException>(() => new ServiceCollection().AddKumo(k => k.AddPipeline("a", _ => { }).RunOnStart("a").RunOnStart("a")));
+		// Pipelines are defined when first needed: the host would fail to start.
+		using var unknown = new ServiceCollection().AddKumo(k => k.AddPipeline("a", _ => { }).RunOnStart("b")).BuildServiceProvider();
+		using var twice = new ServiceCollection().AddKumo(k => k.AddPipeline("a", _ => { }).RunOnStart("a").RunOnStart("a")).BuildServiceProvider();
+
+		Assert.Throws<ArgumentException>(() => unknown.GetRequiredService<RunOnStarts>());
+		Assert.Throws<ArgumentException>(() => twice.GetRequiredService<RunOnStarts>());
 	}
 
 	private async Task<IHost> BuildAsync(FakeHttp http, TitleSink sink, Action<RunOnStartOptions> start, params string[] more)

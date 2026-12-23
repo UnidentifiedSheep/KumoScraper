@@ -438,9 +438,10 @@ public sealed class KumoRunnerTests
 		var http = new FakeHttp().On("https://shop.test/a", Ok("<h1>a</h1>"));
 		SiteOptions? site = null;
 		await using var provider = await BuildAsync(http, p => p.Site(Site, s => site = Configure(s, http).Start<TitlePage>("https://shop.test/a")));
+		var runner = provider.GetRequiredService<IKumoRunner>();
 		site!.CookieContainer.Add(new Cookie("session", "previous-run", "/", "shop.test"));
 
-		await provider.GetRequiredService<IKumoRunner>().RunAsync("test", Token);
+		await runner.RunAsync("test", Token);
 
 		Assert.Empty(site.CookieContainer.GetCookies(new Uri("https://shop.test/")));
 	}
