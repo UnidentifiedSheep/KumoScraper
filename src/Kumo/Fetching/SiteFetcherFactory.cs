@@ -27,13 +27,17 @@ internal static class SiteFetcherFactory
 
 		var scope = root.CreateAsyncScope();
 		IProxyProvider? proxies = null;
+		IProxyChecker? checker = null;
 		IUserAgentProvider? agents = null;
 		try
 		{
 			var services = scope.ServiceProvider;
 			if (site.ProxyProvider is { } proxyProvider)
 			{
-				proxies = SiteComponents.Create<IProxyProvider>(services, site, proxyProvider);
+				checker = site.ProxyCheck is { } check ? SiteComponents.Create<IProxyChecker>(services, site, check.Checker) : null;
+				proxies = checker is null
+					? SiteComponents.Create<IProxyProvider>(services, site, proxyProvider)
+					: SiteComponents.Create<IProxyProvider>(services, site, proxyProvider, checker);
 				await proxies.InitializeAsync(cancellationToken).ConfigureAwait(false);
 			}
 
@@ -43,11 +47,12 @@ internal static class SiteFetcherFactory
 				await agents.InitializeAsync(cancellationToken).ConfigureAwait(false);
 			}
 
-			return Create(services, pipeline, site, failures, scope, proxies, agents);
+			return Create(services, pipeline, site, failures, scope, proxies, checker, agents);
 		}
 		catch
 		{
-			await new object?[] { proxies, agents }.OfType<object>().DisposeAllAsync().ConfigureAwait(false);
+			// The provider first: it stops its checks before the checker goes.
+			await new object?[] { proxies, checker, agents }.OfType<object>().DisposeAllAsync().ConfigureAwait(false);
 			await scope.DisposeAsync().ConfigureAwait(false);
 			throw;
 		}
@@ -60,6 +65,7 @@ internal static class SiteFetcherFactory
 		FailurePolicy failures,
 		AsyncServiceScope scope,
 		IProxyProvider? proxies,
+		IProxyChecker? checker,
 		IUserAgentProvider? agents)
 	{
 		var time = services.GetRequiredService<TimeProvider>();
@@ -83,7 +89,7 @@ internal static class SiteFetcherFactory
 			services.GetRequiredService<IKumoStore>(),
 			time,
 			(services.GetService<ILoggerFactory>() ?? NullLoggerFactory.Instance).CreateLogger<SiteFetcher>(),
-			[fetcher, .. classifiers, retries, limiter, .. new object?[] { proxies, agents }.OfType<object>(), scope],
+			[fetcher, .. classifiers, retries, limiter, .. new object?[] { proxies, checker, agents }.OfType<object>(), scope],
 			failures,
 			proxies,
 			agents,

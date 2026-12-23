@@ -1,4 +1,5 @@
 using Kumo.Abstractions.Failures;
+using Kumo.Abstractions.Http;
 using Kumo.Abstractions.Serialization;
 
 namespace Kumo.Failures;
@@ -20,6 +21,8 @@ public sealed class DefaultKumoExceptionHandler(DefaultKumoExceptionHandlerOptio
 		{
 			// Skipping would skip every record of the changed type; after the fix the run resumes in place.
 			_ when failure.Exception is JournalFormatException => FailureDecision.Stop,
+			// Every request would fail the same way until the proxies are fixed.
+			_ when failure.Exception is NoLiveProxyException => FailureDecision.Stop,
 			// Losing an item silently is worse than stopping a run that can be resumed.
 			FailureKind.Entry when failure.Role == StageRole.Sink => failure.Attempt <= _options.SinkRetries
 				? FailureDecision.Retry(Backoff(_options.SinkFirstDelay, failure.Attempt, TimeSpan.MaxValue))

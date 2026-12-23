@@ -1,24 +1,86 @@
 using Kumo.Abstractions.Http;
 using Kumo.Fetching;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 
 namespace Kumo.Rotation;
 
-/// <summary>Proxies by turns; one that was blocked or gave no response rests for <see cref="SiteOptions.ProxyRest"/>.</summary>
-public class RotatingProxyProvider(IProxyLoader<RotatingProxyProvider> loader, SiteOptions site, TimeProvider time)
-	: Rotation<Proxy>(time), IProxyProvider
+/// <summary>Proxies by turns; one that was blocked rests for <see cref="SiteOptions.ProxyRest"/>, one that gave no response too, unless proxies are checked.</summary>
+/// <param name="checker">Used when the site checks its proxies (<see cref="SiteOptions.CheckProxies(string, Action{ProxyCheckOptions}?)"/>).</param>
+public class RotatingProxyProvider(
+	IProxyLoader<RotatingProxyProvider> loader,
+	SiteOptions site,
+	TimeProvider time,
+	IProxyChecker? checker = null,
+	ILogger<RotatingProxyProvider>? logger = null) : Rotation<Proxy>(time), IProxyProvider, IAsyncDisposable
 {
-	public virtual async ValueTask InitializeAsync(CancellationToken cancellationToken)
-		=> Replace(await loader.LoadAsync(new RotationSource(site.Name, site.ProxyFile), cancellationToken).ConfigureAwait(false));
+	private readonly ProxyHealth? _health = site.ProxyCheck is { } check
+		? new ProxyHealth(
+			checker ?? throw new ArgumentNullException(nameof(checker), $"Site '{site.Name}' checks proxies, so it needs a checker."),
+			check,
+			site.Name,
+			time,
+			(ILogger?)logger ?? NullLogger.Instance)
+		: null;
 
-	public virtual ValueTask<Proxy> GetProxyAsync(Request request, CancellationToken cancellationToken) => ValueTask.FromResult(Next());
+	/// <summary>With checks, until the first proxy is alive; with none alive the run fails.</summary>
+	public virtual async ValueTask InitializeAsync(CancellationToken cancellationToken)
+	{
+		var proxies = await loader.LoadAsync(new RotationSource(site.Name, site.ProxyFile), cancellationToken).ConfigureAwait(false);
+		Replace(proxies);
+		if (_health is null)
+			return;
+
+		_health.Start(proxies);
+		await NextAliveAsync(cancellationToken).ConfigureAwait(false);
+	}
+
+	public virtual async ValueTask<Proxy> GetProxyAsync(Request request, CancellationToken cancellationToken)
+		=> _health is null ? Next() : await NextAliveAsync(cancellationToken).ConfigureAwait(false);
 
 	public virtual void Report(Proxy proxy, FetchOutcome outcome)
 	{
 		ArgumentNullException.ThrowIfNull(proxy);
 		ArgumentNullException.ThrowIfNull(outcome);
 
-		// No response at all is the proxy's fault far more often than the site's; a body over the limit is not.
-		if (outcome.Verdict.Kind == ResponseVerdictKind.Blocked || outcome.Response is null && outcome.Error is not InvalidDataException)
+		if (outcome.Verdict.Kind == ResponseVerdictKind.Blocked)
+		{
 			Rest(proxy, site.ProxyRest);
+			return;
+		}
+
+		// No response at all is the proxy's fault far more often than the site's; a body over the limit is not.
+		if (outcome.Response is not null || outcome.Error is InvalidDataException)
+			return;
+
+		if (_health is null)
+			Rest(proxy, site.ProxyRest);
+		else
+			_health.Suspect(proxy);
+	}
+
+	public async ValueTask DisposeAsync()
+	{
+		if (_health is not null)
+			await _health.DisposeAsync().ConfigureAwait(false);
+
+		GC.SuppressFinalize(this);
+	}
+
+	// Waits only while a check may still bring a proxy in; a dead proxy's next recheck is too far off to wait for.
+	private async Task<Proxy> NextAliveAsync(CancellationToken cancellationToken)
+	{
+		var health = _health!;
+		while (true)
+		{
+			var changed = health.Changed;
+			if (TryNext(health.IsAlive, out var proxy))
+				return proxy;
+
+			if (!health.HasPendingChecks)
+				return TryNext(health.IsAlive, out proxy) ? proxy : throw new NoLiveProxyException(site.Name, Count);
+
+			await changed.WaitAsync(cancellationToken).ConfigureAwait(false);
+		}
 	}
 }

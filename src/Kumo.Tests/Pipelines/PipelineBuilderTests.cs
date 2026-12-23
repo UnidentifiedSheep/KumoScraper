@@ -1,8 +1,10 @@
 using System.Runtime.CompilerServices;
 using Kumo.Abstractions.Http;
 using Kumo.Abstractions.Processing;
+using Kumo.Fetching;
 using Kumo.Pages.Html;
 using Kumo.Pipelines;
+using Kumo.Rotation;
 using Kumo.Running;
 using Kumo.Sinks;
 using Microsoft.Extensions.DependencyInjection;
@@ -332,6 +334,19 @@ public sealed class PipelineBuilderTests
 		Assert.DoesNotContain(typeof(Request), types);
 	}
 
+	[Fact]
+	public void Checking_proxies_needs_proxies_a_provider_that_takes_a_checker_and_a_url()
+	{
+		Assert.Throws<ArgumentException>(() => new SiteOptions("shop").CheckProxies("ftp://check.test/"));
+		Assert.Contains("has none", CheckFails(s => s.CheckProxies("https://check.test/")), StringComparison.Ordinal);
+		Assert.Contains("takes no IProxyChecker", CheckFails(s => s.SetProxyProvider<UncheckedProxies>().CheckProxies("https://check.test/")), StringComparison.Ordinal);
+		Assert.Contains("no URL", CheckFails(s => s.SetProxies("proxies.json").CheckProxies<HttpProxyChecker>()), StringComparison.Ordinal);
+		Build(p => p.Site("shop", s => s.SetProxies("proxies.json").CheckProxies("https://check.test/")));
+	}
+
+	private static string CheckFails(Action<SiteOptions> site)
+		=> Assert.Throws<InvalidOperationException>(() => Build(p => p.Site("shop", site))).Message;
+
 	private static PipelinePlan Build(Action<PipelineBuilder> configure)
 		=> Assert.Single(new KumoBuilder().AddPipeline("test", configure).Build().Pipelines);
 
@@ -341,6 +356,11 @@ public sealed class PipelineBuilderTests
 	}
 
 	public sealed record Unused(int Value);
+
+	public sealed class UncheckedProxies : IProxyProvider
+	{
+		public ValueTask<Proxy> GetProxyAsync(Request request, CancellationToken cancellationToken) => throw new NotSupportedException();
+	}
 
 	public sealed class ShopDefinition : IPipelineDefinition
 	{

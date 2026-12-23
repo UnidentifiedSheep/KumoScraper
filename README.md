@@ -407,6 +407,7 @@ p.Site("shop", s =>
     s.Timeout = TimeSpan.FromSeconds(30);
     s.Headers["Accept-Language"] = "en";
     s.SetProxies("proxies.json");          // [{ "address": "http://1.2.3.4:8080", "user": "u", "password": "p" }]
+    s.CheckProxies("https://shop.example/robots.txt");  // dead proxies stay out of the rotation
     s.SetUserAgents("agents.json");        // ["Mozilla/5.0 ...", ...]
     s.UseClassifier<DefaultResponseClassifier>()  // a chain of your own replaces the defaults: put them first to keep them
      .UseClassifier<CaptchaIsBlock>();
@@ -420,6 +421,25 @@ For a trial run, a limit per page type gives a slice from top to bottom: `MaxReq
 fetches two listings and every card and image under them. `MaxRequests` alone counts in the order requests
 are queued, so a first listing that links 500 more listings fills it with listings. A request already let in
 (a card linked from two listings) takes no second place.
+
+`CheckProxies` checks each proxy with a GET of the URL you give before it joins the rotation: any answer counts,
+except 407 and 5xx, which a proxy gives when it cannot get through. A run starts with the first live proxy, the
+rest join as they pass. A proxy that later gives no response is out until it passes a check again; dead ones
+are checked again after 1 minute, then 2, 4… up to 30. When no proxy is alive and no check could still bring
+one in, the run fails with `NoLiveProxyException` — at the start or in the middle. The checks go past the
+host limits, so with the target site as the URL keep `Concurrency` low:
+
+```csharp
+s.CheckProxies("https://shop.example/robots.txt", o =>
+{
+    o.Timeout = TimeSpan.FromSeconds(10);  // a slower answer counts as dead
+    o.Concurrency = 10;                    // checks at once
+    o.Recheck = TimeSpan.FromMinutes(1);   // first wait before a dead proxy is checked again
+});
+s.CheckProxies<MyProxyChecker>();          // your own IProxyChecker, e.g. "is the IP really another one"
+```
+
+Without checks a proxy that gave no response rests for `ProxyRest` (5 minutes), like a blocked one.
 
 Limits belong to the server: they apply per host and are shared by every site of the process, and when two
 sites hit the same host, the stricter settings win. Unless set, a host gets **1 request per second and 2 at a

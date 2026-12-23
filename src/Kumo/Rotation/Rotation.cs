@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Diagnostics.CodeAnalysis;
 
 namespace Kumo.Rotation;
 
@@ -26,8 +27,13 @@ public abstract class Rotation<T>(TimeProvider time)
 	}
 
 	/// <summary>The next item that is not resting; when all rest, the one whose rest ends first, so there is always an answer.</summary>
-	protected T Next()
+	protected T Next() => TryNext(static _ => true, out var item) ? item : throw new InvalidOperationException("The rotation is empty.");
+
+	/// <summary>Like <see cref="Next"/> among the items <paramref name="usable"/> lets in; false when it lets in none.</summary>
+	protected bool TryNext(Func<T, bool> usable, [MaybeNullWhen(false)] out T item)
 	{
+		ArgumentNullException.ThrowIfNull(usable);
+
 		var items = Volatile.Read(ref _items);
 		if (items.Length == 0)
 			throw new InvalidOperationException("The rotation is empty; it is filled when the run starts.");
@@ -35,12 +41,22 @@ public abstract class Rotation<T>(TimeProvider time)
 		var now = time.GetUtcNow();
 		for (var i = 0; i < items.Length; i++)
 		{
-			var item = items[(int)((uint)Interlocked.Increment(ref _next) % (uint)items.Length)];
-			if (!_resting.TryGetValue(item, out var until) || until <= now)
-				return item;
+			item = items[(int)((uint)Interlocked.Increment(ref _next) % (uint)items.Length)];
+			if (usable(item) && (!_resting.TryGetValue(item, out var until) || until <= now))
+				return true;
 		}
 
-		return items.MinBy(item => _resting.GetValueOrDefault(item))!;
+		var found = false;
+		item = default;
+		var soonest = DateTimeOffset.MaxValue;
+		foreach (var candidate in items)
+		{
+			var until = _resting.GetValueOrDefault(candidate);
+			if (usable(candidate) && (!found || until < soonest))
+				(item, soonest, found) = (candidate, until, true);
+		}
+
+		return found;
 	}
 
 	protected void Rest(T item, TimeSpan duration) => _resting[item] = time.GetUtcNow() + duration;

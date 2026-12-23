@@ -1,4 +1,7 @@
 using System.Collections.Concurrent;
+using System.Net;
+using System.Net.Sockets;
+using Kumo.Abstractions.Http;
 using Kumo.Abstractions.Processing;
 using Kumo.Abstractions.Storage;
 using Kumo.Fetching;
@@ -61,6 +64,55 @@ public sealed class ProxyRunTests : IDisposable
 	}
 
 	[Fact]
+	public async Task Dead_proxies_stay_out_of_a_run()
+	{
+		await using var alive = new TestProxy("alive");
+		await File.WriteAllTextAsync(_file, $$"""[{ "address": "{{alive.Address}}" }, { "address": "{{ClosedPort()}}" }]""", Token);
+		var sink = new TitleSink();
+		await using var provider = await BuildAsync(p => p.Site("shop", s => Pages(s.SetProxies(_file).CheckProxies("http://check.test/"), 4))
+			.Select("titles", (TitlePage page) => new Title(page.Title))
+			.SaveTo(sink));
+
+		var run = await provider.GetRequiredService<IKumoRunner>().RunAsync("test", Token);
+
+		Assert.Equal(RunStatus.Completed, run.Status);
+		Assert.Equal(["alive", "alive", "alive", "alive"], sink.Items.Select(t => t.Value));
+		Assert.Contains("GET http://check.test/ HTTP/1.1", alive.Served);
+	}
+
+	[Fact]
+	public async Task A_run_whose_proxies_are_all_dead_fails_at_the_start()
+	{
+		await using var guarded = new TestProxy("guarded", "u", "right");
+		await File.WriteAllTextAsync(
+			_file,
+			$$"""[{ "address": "{{ClosedPort()}}" }, { "address": "{{guarded.Address}}", "user": "u", "password": "wrong" }]""",
+			Token);
+		await using var provider = await BuildAsync(p => p.Site("shop", s => Pages(s.SetProxies(_file).CheckProxies("http://check.test/"), 1)));
+
+		await Assert.ThrowsAsync<NoLiveProxyException>(() => provider.GetRequiredService<IKumoRunner>().RunAsync("test", Token));
+
+		Assert.Equal(RunStatus.Failed, (await provider.GetRequiredService<IKumoStore>().ListRunsAsync("test", Token))[0].Status);
+		Assert.Empty(guarded.Served);
+	}
+
+	[Fact]
+	public async Task A_run_stops_when_its_last_proxy_dies()
+	{
+		await File.WriteAllTextAsync(_file, $$"""[{ "address": "{{ClosedPort()}}" }]""", Token);
+		await using var provider = await BuildAsync(p => p.Site("shop", s =>
+		{
+			Pages(s.SetProxies(_file).CheckProxies<AliveOnce>(), 2);
+			s.Workers = 1;
+		}));
+
+		await Assert.ThrowsAsync<NoLiveProxyException>(() => provider.GetRequiredService<IKumoRunner>().RunAsync("test", Token));
+
+		var run = (await provider.GetRequiredService<IKumoStore>().ListRunsAsync("test", Token))[0];
+		Assert.Equal(RunStatus.Failed, run.Status);
+	}
+
+	[Fact]
 	public async Task Missing_proxy_file_fails_the_run_at_once()
 	{
 		await using var provider = await BuildAsync(p => p.Site("shop", s => Pages(s.SetProxies(_file), 1)));
@@ -91,6 +143,15 @@ public sealed class ProxyRunTests : IDisposable
 			http.Requests.Select(r => r.Headers.UserAgent.ToString()).Order());
 	}
 
+	private static Uri ClosedPort()
+	{
+		var listener = new TcpListener(IPAddress.Loopback, 0);
+		listener.Start();
+		var port = ((IPEndPoint)listener.LocalEndpoint).Port;
+		listener.Stop();
+		return new Uri($"http://127.0.0.1:{port}");
+	}
+
 	private static SiteOptions Pages(SiteOptions site, int count)
 	{
 		site.PollInterval = Poll;
@@ -111,6 +172,14 @@ public sealed class ProxyRunTests : IDisposable
 
 		await provider.MigrateKumoAsync(Token);
 		return provider;
+	}
+
+	private sealed class AliveOnce : IProxyChecker
+	{
+		private int _checks;
+
+		public ValueTask<bool> IsAliveAsync(Proxy proxy, CancellationToken cancellationToken)
+			=> ValueTask.FromResult(Interlocked.Increment(ref _checks) == 1);
 	}
 
 	private sealed class TitleSink : ItemSink<Title>

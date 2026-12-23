@@ -104,8 +104,11 @@ public sealed class SiteOptions
 
 	public string? ProxyFile { get; private set; }
 
-	/// <summary>How long a proxy that was blocked or gave no response stays out of the rotation.</summary>
+	/// <summary>How long a proxy that was blocked, or gave no response while proxies are not checked, stays out of the rotation.</summary>
 	public TimeSpan ProxyRest { get; set; } = TimeSpan.FromMinutes(5);
+
+	/// <summary>Null: proxies are not checked.</summary>
+	public ProxyCheckOptions? ProxyCheck { get; private set; }
 
 	/// <summary>None: only a User-Agent from the headers is sent.</summary>
 	public Type? UserAgentProvider { get; private set; }
@@ -116,6 +119,21 @@ public sealed class SiteOptions
 	public IReadOnlyList<Type> Classifiers => _classifiers;
 
 	public TimeSpan LeaseFor => Timeout * 2 + TimeSpan.FromMinutes(1);
+
+	internal void Validate()
+	{
+		if (ProxyCheck is not { } check)
+			return;
+
+		if (ProxyProvider is null)
+			throw new InvalidOperationException($"Site '{Name}' checks proxies but has none; set them with SetProxies(file).");
+
+		if (!SiteComponents.Takes(ProxyProvider, typeof(IProxyChecker)))
+			throw new InvalidOperationException($"Site '{Name}' checks proxies, but {ProxyProvider.Name} takes no IProxyChecker in its constructor.");
+
+		if (check.Checker == typeof(HttpProxyChecker) && check.Url is null)
+			throw new InvalidOperationException($"Site '{Name}' checks proxies with no URL; set it with CheckProxies(url).");
+	}
 
 	public SiteOptions Start<TPage>(string url) where TPage : Page, new()
 	{
@@ -169,6 +187,28 @@ public sealed class SiteOptions
 		ArgumentException.ThrowIfNullOrWhiteSpace(file);
 		ProxyFile = file;
 		return SetProxyProvider<RotatingProxyProvider>();
+	}
+
+	/// <summary>Each proxy is checked by a GET of <paramref name="url"/> before it joins the rotation and after it gave no response; dead ones stay out.</summary>
+	public SiteOptions CheckProxies(string url, Action<ProxyCheckOptions>? configure = null)
+	{
+		if (!Uri.TryCreate(url, UriKind.Absolute, out var address) || address.Scheme is not ("http" or "https"))
+			throw new ArgumentException($"Proxy check URL '{url}' must be an absolute http or https URL.", nameof(url));
+
+		return CheckProxies<HttpProxyChecker>(o =>
+		{
+			o.Url = address;
+			configure?.Invoke(o);
+		});
+	}
+
+	/// <summary>Proxies checked by your own checker.</summary>
+	public SiteOptions CheckProxies<TChecker>(Action<ProxyCheckOptions>? configure = null) where TChecker : class, IProxyChecker
+	{
+		var options = new ProxyCheckOptions(typeof(TChecker));
+		configure?.Invoke(options);
+		ProxyCheck = options;
+		return this;
 	}
 
 	public SiteOptions SetProxyProvider<TProvider>() where TProvider : class, IProxyProvider

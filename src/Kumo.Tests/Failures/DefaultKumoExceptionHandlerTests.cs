@@ -1,4 +1,5 @@
 using Kumo.Abstractions.Failures;
+using Kumo.Abstractions.Http;
 using Kumo.Abstractions.Serialization;
 using Kumo.Failures;
 
@@ -63,6 +64,14 @@ public sealed class DefaultKumoExceptionHandlerTests
 			FailureDecision.Stop,
 			await Handler.HandleAsync(
 				new KumoFailure(kind, role, Guid.NewGuid(), "test", "stage", new JournalFormatException("old format"), 1),
+				TestContext.Current.CancellationToken));
+
+	[Fact]
+	public async Task A_site_with_no_live_proxy_stops_the_run_at_once()
+		=> Assert.Equal(
+			FailureDecision.Stop,
+			await Handler.HandleAsync(
+				new KumoFailure(FailureKind.Request, StageRole.Site, Guid.NewGuid(), "test", "shop", new NoLiveProxyException("shop", 3), 1),
 				TestContext.Current.CancellationToken));
 
 	private static async Task<FailureDecision> DecideAsync(FailureKind kind, StageRole role, int attempt)

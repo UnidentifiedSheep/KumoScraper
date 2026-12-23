@@ -21,6 +21,7 @@ public sealed class PipelineBuilder
 
 		var site = new SiteOptions(name);
 		configure?.Invoke(site);
+		site.Validate();
 		_sites.Add(site);
 		return new SiteBuilder(this, site);
 	}
