@@ -358,6 +358,9 @@ p.Site("shop", s =>
 {
     s.Start(Request.Post<SearchPage>(                      // any request, e.g. a POST to an API
         "https://shop.example/api/search", """{"page":1}"""u8.ToArray(), "application/json"));
+    s.HostRate = Rate.PerSecond(2);        // to one host; jittered ±10% by default, WithJitter(0) for an even pace
+    s.HostConcurrency = 2;                 // requests to one host at once
+    s.ProxyRate = Rate.PerMinute(20);      // through one proxy to one host; a block then pauses only that proxy
     s.MaxConcurrency = 4;
     s.Timeout = TimeSpan.FromSeconds(30);
     s.Headers["Accept-Language"] = "en";
@@ -367,8 +370,12 @@ p.Site("shop", s =>
      .UseClassifier<CaptchaIsBlock>();     // your own rules on top of the defaults
 });
 
-builder.Services.AddSingleton(new DomainRateLimiterOptions { MinDelay = TimeSpan.FromSeconds(1) });
+// defaults for sites that set no limits
+builder.Services.AddSingleton(new DomainRateLimiterOptions { MinDelay = TimeSpan.FromSeconds(1), MaxConcurrencyPerHost = 2 });
 ```
+
+Limits belong to the server: they apply per host and are shared by every site of the process, and when two
+sites hit the same host, the stricter settings win.
 
 By default 2xx is accepted, 5xx and network errors are retried with backoff, 429 pauses the host,
 404 and 410 are rejected. A classifier can turn any response into `Accept`, `Retry`, `Blocked`,

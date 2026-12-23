@@ -68,20 +68,37 @@ internal static class SiteFetcherFactory
 			: SiteComponents.Create<IFetcher>(services, site, site.Fetcher);
 		var classifiers = ResponseClassifiers.Create(services, site);
 		var retries = SiteComponents.Create<IRetryStrategy>(services, site, site.RetryStrategy);
+		var defaults = services.GetRequiredService<DomainRateLimiterOptions>();
+		var limiter = site.Limiter == typeof(DomainRateLimiter)
+			? new DomainRateLimiter(site, services.GetRequiredService<HostThrottles>(), defaults, time)
+			: SiteComponents.Create<IRequestLimiter>(services, site, site.Limiter);
 
 		return new SiteFetcher(
 			site,
 			fetcher,
 			classifiers,
-			(IRequestLimiter)services.GetRequiredService(site.Limiter),
+			limiter,
 			retries,
 			services.GetRequiredService<VerdictDispatcher>(),
 			services.GetRequiredService<IKumoStore>(),
 			time,
 			(services.GetService<ILoggerFactory>() ?? NullLoggerFactory.Instance).CreateLogger<SiteFetcher>(),
-			[fetcher, .. classifiers, retries, .. new object?[] { proxies, agents }.OfType<object>(), scope],
+			[fetcher, .. classifiers, retries, limiter, .. new object?[] { proxies, agents }.OfType<object>(), scope],
 			failures,
 			proxies,
-			agents);
+			agents,
+			Workers(site, defaults));
+	}
+
+	/// <summary>With a slow pace a leased request waits for those before it; workers beyond what fits into a lease would lose theirs.</summary>
+	internal static int Workers(SiteOptions site, DomainRateLimiterOptions defaults)
+	{
+		var rate = site.HostRate ?? defaults.HostRate;
+		var longest = rate.Interval * (1 + rate.Jitter);
+		if (site.Limiter != typeof(DomainRateLimiter) || longest <= TimeSpan.Zero)
+			return site.MaxConcurrency;
+
+		var fit = 1 + (int)Math.Floor((site.LeaseFor - site.Timeout) / longest);
+		return Math.Min(site.MaxConcurrency, fit);
 	}
 }

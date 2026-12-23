@@ -1,9 +1,10 @@
 namespace Kumo.Abstractions.Http;
 
+/// <summary>Created for each site and run, like the site's other components; keep state shared between sites in a singleton of your own.</summary>
 public interface IRequestLimiter
 {
-	/// <summary>Dispose the result when the request is done.</summary>
-	ValueTask<IDisposable> AcquireAsync(Request request, CancellationToken cancellationToken);
+	/// <summary>Dispose the result when the request is done; <paramref name="context"/> has the proxy chosen for it.</summary>
+	ValueTask<IDisposable> AcquireAsync(Request request, FetchContext context, CancellationToken cancellationToken);
 
-	void Report(Request request, ResponseVerdict verdict);
+	void Report(Request request, FetchContext context, ResponseVerdict verdict);
 }

@@ -7,19 +7,23 @@ namespace Kumo.Tests.Fetching;
 
 public sealed class DomainRateLimiterTests
 {
+	private static readonly Proxy A = new(new Uri("http://10.0.0.1:8080"));
+	private static readonly Proxy B = new(new Uri("http://10.0.0.2:8080"));
+
 	private readonly FakeTimeProvider _time = new(new DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero));
+	private readonly HostThrottles _hosts = new();
 
 	private static CancellationToken Token => TestContext.Current.CancellationToken;
 
 	[Fact]
 	public async Task Concurrency_is_limited_per_host()
 	{
-		using var limiter = Limiter(new() { MaxConcurrencyPerHost = 2, MinDelay = TimeSpan.Zero });
+		var limiter = Limiter(new() { MaxConcurrencyPerHost = 2, MinDelay = TimeSpan.Zero });
 
-		var first = await limiter.AcquireAsync(Get("https://a.test/1"), Token);
-		using var second = await limiter.AcquireAsync(Get("https://a.test/2"), Token);
-		var third = limiter.AcquireAsync(Get("https://a.test/3"), Token).AsTask();
-		using var otherHost = await limiter.AcquireAsync(Get("https://b.test/1"), Token);
+		var first = await limiter.AcquireAsync(Get("https://a.test/1"), FetchContext.Direct, Token);
+		using var second = await limiter.AcquireAsync(Get("https://a.test/2"), FetchContext.Direct, Token);
+		var third = limiter.AcquireAsync(Get("https://a.test/3"), FetchContext.Direct, Token).AsTask();
+		using var otherHost = await limiter.AcquireAsync(Get("https://b.test/1"), FetchContext.Direct, Token);
 
 		await Task.Delay(20, Token);
 		Assert.False(third.IsCompleted);
@@ -29,23 +33,92 @@ public sealed class DomainRateLimiterTests
 	}
 
 	[Fact]
-	public async Task Starts_are_spaced_by_the_min_delay()
+	public async Task A_cancelled_wait_gives_its_turn_back()
 	{
-		using var limiter = Limiter(new() { MaxConcurrencyPerHost = 5, MinDelay = TimeSpan.FromSeconds(2) });
+		var limiter = Limiter(new() { MaxConcurrencyPerHost = 1, MinDelay = TimeSpan.Zero });
+		var first = await limiter.AcquireAsync(Get("https://a.test/1"), FetchContext.Direct, Token);
+		using var cancel = CancellationTokenSource.CreateLinkedTokenSource(Token);
 
-		(await limiter.AcquireAsync(Get("https://a.test/1"), Token)).Dispose();
-		var second = limiter.AcquireAsync(Get("https://a.test/2"), Token).AsTask();
+		var waiting = limiter.AcquireAsync(Get("https://a.test/2"), FetchContext.Direct, cancel.Token).AsTask();
+		await cancel.CancelAsync();
+		await Assert.ThrowsAnyAsync<OperationCanceledException>(() => waiting);
+		first.Dispose();
 
-		await Task.Delay(20, Token);
-		Assert.False(second.IsCompleted);
-		_time.Advance(TimeSpan.FromSeconds(2));
-		(await second).Dispose();
+		(await limiter.AcquireAsync(Get("https://a.test/3"), FetchContext.Direct, Token).AsTask().WaitAsync(TimeSpan.FromSeconds(5), Token)).Dispose();
 	}
 
 	[Fact]
-	public async Task Block_pauses_the_host_and_the_pause_grows()
+	public async Task Starts_are_spaced_by_the_defaults()
 	{
-		using var limiter = Limiter(new()
+		var limiter = Limiter(new() { MaxConcurrencyPerHost = 5, MinDelay = TimeSpan.FromSeconds(2), Jitter = 0 });
+
+		(await limiter.AcquireAsync(Get("https://a.test/1"), FetchContext.Direct, Token)).Dispose();
+
+		await AssertWaitsAsync(limiter, Get("https://a.test/2"), FetchContext.Direct, TimeSpan.FromSeconds(2));
+	}
+
+	[Fact]
+	public async Task A_site_rate_wins_over_the_defaults()
+	{
+		var site = new SiteOptions("shop") { HostRate = Rate.Every(TimeSpan.FromSeconds(3)).WithJitter(0) };
+		var limiter = Limiter(new() { MinDelay = TimeSpan.Zero }, site);
+
+		(await limiter.AcquireAsync(Get("https://a.test/1"), FetchContext.Direct, Token)).Dispose();
+
+		await AssertWaitsAsync(limiter, Get("https://a.test/2"), FetchContext.Direct, TimeSpan.FromSeconds(3));
+	}
+
+	[Fact]
+	public async Task Sites_that_share_a_host_get_the_strictest_limits()
+	{
+		var fast = Limiter(new() { MinDelay = TimeSpan.Zero }, new SiteOptions("fast") { HostRate = Rate.Every(TimeSpan.FromSeconds(1)).WithJitter(0), HostConcurrency = 5 });
+		var slow = Limiter(new() { MinDelay = TimeSpan.Zero }, new SiteOptions("slow") { HostRate = Rate.Every(TimeSpan.FromSeconds(4)).WithJitter(0), HostConcurrency = 1 });
+
+		(await slow.AcquireAsync(Get("https://a.test/1"), FetchContext.Direct, Token)).Dispose();
+
+		await AssertWaitsAsync(fast, Get("https://a.test/2"), FetchContext.Direct, TimeSpan.FromSeconds(4));
+		using var held = await fast.AcquireAsync(Get("https://b.test/1"), FetchContext.Direct, Token);
+		_time.Advance(TimeSpan.FromSeconds(4));
+		var second = fast.AcquireAsync(Get("https://a.test/3"), FetchContext.Direct, Token).AsTask();
+		Assert.True(second.IsCompleted);
+		using (await second)
+		{
+			_time.Advance(TimeSpan.FromSeconds(4));
+			var third = fast.AcquireAsync(Get("https://a.test/4"), FetchContext.Direct, Token).AsTask();
+			await Task.Delay(20, Token);
+			Assert.False(third.IsCompleted);
+		}
+	}
+
+	[Fact]
+	public async Task Each_proxy_keeps_its_own_pace_on_a_host()
+	{
+		var site = new SiteOptions("shop") { ProxyRate = Rate.Every(TimeSpan.FromSeconds(2)).WithJitter(0) };
+		var limiter = Limiter(new() { MaxConcurrencyPerHost = 5, MinDelay = TimeSpan.Zero }, site);
+
+		(await limiter.AcquireAsync(Get("https://a.test/1"), new FetchContext(A), Token)).Dispose();
+		(await limiter.AcquireAsync(Get("https://a.test/2"), new FetchContext(B), Token)).Dispose();
+
+		await AssertWaitsAsync(limiter, Get("https://a.test/3"), new FetchContext(A), TimeSpan.FromSeconds(2));
+	}
+
+	[Fact]
+	public async Task A_block_through_a_proxy_pauses_that_proxy_only()
+	{
+		var limiter = Limiter(new() { MinDelay = TimeSpan.Zero, BlockedPause = TimeSpan.FromSeconds(30) });
+		var request = Get("https://a.test/1");
+
+		limiter.Report(request, new FetchContext(A), ResponseVerdict.Blocked("captcha"));
+
+		(await limiter.AcquireAsync(request, new FetchContext(B), Token)).Dispose();
+		(await limiter.AcquireAsync(request, FetchContext.Direct, Token)).Dispose();
+		await AssertWaitsAsync(limiter, request, new FetchContext(A), TimeSpan.FromSeconds(30));
+	}
+
+	[Fact]
+	public async Task A_block_without_a_proxy_pauses_the_host_and_the_pause_grows()
+	{
+		var limiter = Limiter(new()
 		{
 			MinDelay = TimeSpan.Zero,
 			BlockedPause = TimeSpan.FromSeconds(30),
@@ -53,33 +126,64 @@ public sealed class DomainRateLimiterTests
 		});
 		var request = Get("https://a.test/1");
 
-		limiter.Report(request, ResponseVerdict.Blocked("captcha"));
-		await AssertWaitsAsync(limiter, request, TimeSpan.FromSeconds(30));
+		limiter.Report(request, FetchContext.Direct, ResponseVerdict.Blocked("captcha"));
+		await AssertWaitsAsync(limiter, request, new FetchContext(A), TimeSpan.FromSeconds(30));
 
-		limiter.Report(request, ResponseVerdict.Blocked("captcha"));
-		await AssertWaitsAsync(limiter, request, TimeSpan.FromSeconds(60));
+		limiter.Report(request, FetchContext.Direct, ResponseVerdict.Blocked("captcha"));
+		await AssertWaitsAsync(limiter, request, FetchContext.Direct, TimeSpan.FromSeconds(60));
 
-		limiter.Report(request, ResponseVerdict.Accept);
-		limiter.Report(request, ResponseVerdict.Blocked("captcha"));
-		await AssertWaitsAsync(limiter, request, TimeSpan.FromSeconds(30));
+		limiter.Report(request, FetchContext.Direct, ResponseVerdict.Accept);
+		limiter.Report(request, FetchContext.Direct, ResponseVerdict.Blocked("captcha"));
+		await AssertWaitsAsync(limiter, request, FetchContext.Direct, TimeSpan.FromSeconds(30));
 	}
 
 	[Fact]
 	public async Task Retry_after_sets_the_pause()
 	{
-		using var limiter = Limiter(new() { MinDelay = TimeSpan.Zero });
+		var limiter = Limiter(new() { MinDelay = TimeSpan.Zero });
 		var request = Get("https://a.test/1");
 
-		limiter.Report(request, ResponseVerdict.Blocked("HTTP 429") with { RetryAfter = TimeSpan.FromSeconds(5) });
+		limiter.Report(request, FetchContext.Direct, ResponseVerdict.Blocked("HTTP 429") with { RetryAfter = TimeSpan.FromSeconds(5) });
 
-		await AssertWaitsAsync(limiter, request, TimeSpan.FromSeconds(5));
+		await AssertWaitsAsync(limiter, request, FetchContext.Direct, TimeSpan.FromSeconds(5));
 	}
 
-	private DomainRateLimiter Limiter(DomainRateLimiterOptions options) => new(options, _time);
-
-	private async Task AssertWaitsAsync(DomainRateLimiter limiter, Request request, TimeSpan pause)
+	[Fact]
+	public void Rates_read_as_said_and_jitter_spreads_the_interval()
 	{
-		var acquire = limiter.AcquireAsync(request, Token).AsTask();
+		Assert.Equal(TimeSpan.FromMilliseconds(500), Rate.PerSecond(2).Interval);
+		Assert.Equal(TimeSpan.FromSeconds(2), Rate.PerMinute(30).Interval);
+		Assert.Equal(Rate.DefaultJitter, Rate.Every(TimeSpan.FromSeconds(1)).Jitter);
+		Assert.Equal(TimeSpan.FromMilliseconds(900), Rate.Every(TimeSpan.FromSeconds(1)).NextInterval(0));
+		Assert.Equal(TimeSpan.FromMilliseconds(1100), Rate.Every(TimeSpan.FromSeconds(1)).NextInterval(1));
+		Assert.Equal(TimeSpan.FromSeconds(1), Rate.Every(TimeSpan.FromSeconds(1)).WithJitter(0).NextInterval(0.9));
+		Assert.Equal(TimeSpan.FromSeconds(4), Rate.Stricter(Rate.PerSecond(1), Rate.PerMinute(15)).Interval);
+		Assert.Throws<ArgumentOutOfRangeException>(() => Rate.PerSecond(0));
+		Assert.Throws<ArgumentOutOfRangeException>(() => Rate.PerSecond(1).WithJitter(1.5));
+		Assert.Throws<ArgumentOutOfRangeException>(() => new SiteOptions("shop") { HostConcurrency = 0 });
+	}
+
+	[Fact]
+	public void A_slow_pace_keeps_no_more_workers_than_fit_into_a_lease()
+	{
+		var defaults = new DomainRateLimiterOptions();
+		var site = new SiteOptions("shop") { MaxConcurrency = 8, Timeout = TimeSpan.FromSeconds(30) };
+
+		Assert.Equal(8, SiteFetcherFactory.Workers(site, defaults));
+
+		site.HostRate = Rate.PerMinute(1).WithJitter(0);
+		Assert.Equal(2, SiteFetcherFactory.Workers(site, defaults));
+
+		site.HostRate = Rate.PerMinute(0.25);
+		Assert.Equal(1, SiteFetcherFactory.Workers(site, defaults));
+	}
+
+	private DomainRateLimiter Limiter(DomainRateLimiterOptions options, SiteOptions? site = null)
+		=> new(site ?? new SiteOptions("shop"), _hosts, options, _time);
+
+	private async Task AssertWaitsAsync(DomainRateLimiter limiter, Request request, FetchContext context, TimeSpan pause)
+	{
+		var acquire = limiter.AcquireAsync(request, context, Token).AsTask();
 
 		_time.Advance(pause - TimeSpan.FromSeconds(1));
 		await Task.Delay(20, Token);

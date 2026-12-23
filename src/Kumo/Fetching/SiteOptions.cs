@@ -50,10 +50,29 @@ public sealed class SiteOptions
 
 	public Type Fetcher { get; private set; } = typeof(HttpFetcher);
 
-	/// <summary>One instance per type: sites with the same limiter share its limits.</summary>
+	/// <summary>Created for this site on every run; <see cref="DomainRateLimiter"/> keeps what hosts share in the process.</summary>
 	public Type Limiter { get; private set; } = typeof(DomainRateLimiter);
 
 	public Type RetryStrategy { get; private set; } = typeof(ExponentialRetryStrategy);
+
+	/// <summary>How often requests to one host may start; when sites share a host, the strictest wins. Unset: <see cref="DomainRateLimiterOptions"/>.</summary>
+	public Rate? HostRate { get; set; }
+
+	/// <summary>Requests to one host at once; when sites share a host, the smallest wins. Unset: <see cref="DomainRateLimiterOptions"/>.</summary>
+	public int? HostConcurrency
+	{
+		get;
+		set
+		{
+			if (value is { } concurrency)
+				ArgumentOutOfRangeException.ThrowIfLessThan(concurrency, 1);
+
+			field = value;
+		}
+	}
+
+	/// <summary>How often requests to one host may start through one proxy; a block through a proxy pauses only that proxy there.</summary>
+	public Rate? ProxyRate { get; set; }
 
 	/// <summary>None: requests go direct.</summary>
 	public Type? ProxyProvider { get; private set; }

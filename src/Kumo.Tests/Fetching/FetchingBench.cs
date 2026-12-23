@@ -60,7 +60,7 @@ internal sealed class FetchingBench : IAsyncDisposable
 		bench.Store = bench._services.GetRequiredService<IKumoStore>();
 		bench.Raw = bench._services.GetRequiredService<IRawStore>();
 		bench._client = new HttpClient(bench.Http);
-		bench._limiter = new DomainRateLimiter(bench.LimiterOptions, bench.Time);
+		bench._limiter = new DomainRateLimiter(bench.Options, new HostThrottles(), bench.LimiterOptions, bench.Time);
 		bench.Fetcher = new SiteFetcher(
 			bench.Options,
 			new HttpFetcher(bench._client, bench.Options, bench.Time),
@@ -107,7 +107,6 @@ internal sealed class FetchingBench : IAsyncDisposable
 	public async ValueTask DisposeAsync()
 	{
 		_client.Dispose();
-		_limiter.Dispose();
 		await _services.DisposeAsync();
 	}
 

@@ -51,7 +51,6 @@ public static class KumoServices
 		{
 			foreach (var site in pipeline.Sites)
 			{
-				services.TryAddSingleton(site.Limiter);
 				services
 					.AddHttpClient(SiteFetcherFactory.HttpClientName(pipeline.Name, site), client => client.Timeout = Timeout.InfiniteTimeSpan)
 					.ConfigurePrimaryHttpMessageHandler(() => site.HttpHandler?.Invoke() ?? SiteHttpHandler.Create(site));

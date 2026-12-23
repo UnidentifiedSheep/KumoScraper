@@ -338,7 +338,7 @@ public sealed class SiteFetcherTests
 		bench.Http.On(Url, Ok());
 		var request = Request.Get<ProductPage>(Url);
 		await bench.EnqueueAsync(request);
-		bench.Limiter.Report(request, ResponseVerdict.Blocked("captcha") with { RetryAfter = TimeSpan.FromMinutes(5) });
+		bench.Limiter.Report(request, FetchContext.Direct, ResponseVerdict.Blocked("captcha") with { RetryAfter = TimeSpan.FromMinutes(5) });
 
 		await bench.AdvanceUntilAsync(bench.ProcessDueAsync(), TimeSpan.FromSeconds(30));
 

@@ -1,97 +1,67 @@
-using System.Collections.Concurrent;
 using Kumo.Abstractions.Http;
 
 namespace Kumo.Fetching;
 
-public sealed class DomainRateLimiter(DomainRateLimiterOptions options, TimeProvider time) : IRequestLimiter, IDisposable
+/// <summary>Per host: at most so many requests at once and so often, by the strictest of the sites that use the host; optionally per proxy too.</summary>
+public sealed class DomainRateLimiter : IRequestLimiter
 {
-	private readonly ConcurrentDictionary<string, Host> _hosts = new(StringComparer.OrdinalIgnoreCase);
+	private readonly SiteOptions _site;
+	private readonly HostThrottles _hosts;
+	private readonly DomainRateLimiterOptions _defaults;
+	private readonly TimeProvider _time;
 
-	public async ValueTask<IDisposable> AcquireAsync(Request request, CancellationToken cancellationToken)
+	internal DomainRateLimiter(SiteOptions site, HostThrottles hosts, DomainRateLimiterOptions defaults, TimeProvider time)
 	{
+		_site = site;
+		_hosts = hosts;
+		_defaults = defaults;
+		_time = time;
+	}
+
+	public async ValueTask<IDisposable> AcquireAsync(Request request, FetchContext context, CancellationToken cancellationToken)
+	{
+		ArgumentNullException.ThrowIfNull(context);
+
 		var host = HostOf(request);
-		await host.Slots.WaitAsync(cancellationToken).ConfigureAwait(false);
+		await host.EnterAsync(cancellationToken).ConfigureAwait(false);
 		try
 		{
 			// A pause may start while we wait, so check again after every wait.
-			while (host.Reserve(time.GetUtcNow(), options.MinDelay) is { } wait)
-				await Task.Delay(wait, time, cancellationToken).ConfigureAwait(false);
+			while (host.Reserve(_time.GetUtcNow(), context.Proxy?.Address, _site.ProxyRate, Random.Shared.NextDouble()) is { } wait)
+				await Task.Delay(wait, _time, cancellationToken).ConfigureAwait(false);
 
-			return new Release(host.Slots);
+			return new Release(host);
 		}
 		catch
 		{
-			host.Slots.Release();
+			host.Exit();
 			throw;
 		}
 	}
 
-	public void Report(Request request, ResponseVerdict verdict)
-		=> HostOf(request).Report(verdict, time.GetUtcNow(), options);
-
-	public void Dispose()
+	public void Report(Request request, FetchContext context, ResponseVerdict verdict)
 	{
-		foreach (var host in _hosts.Values)
-			host.Slots.Dispose();
+		ArgumentNullException.ThrowIfNull(context);
+		HostOf(request).Report(context.Proxy?.Address, verdict, _time.GetUtcNow(), _defaults);
 	}
 
-	private Host HostOf(Request request)
+	private HostThrottle HostOf(Request request)
 	{
 		ArgumentNullException.ThrowIfNull(request);
-		return _hosts.GetOrAdd(request.Url.IdnHost, _ => new Host(options.MaxConcurrencyPerHost));
+
+		var host = _hosts.For(request.Url.IdnHost);
+		host.Tighten(_site.HostRate ?? _defaults.HostRate, _site.HostConcurrency ?? _defaults.MaxConcurrencyPerHost);
+		return host;
 	}
 
-	private sealed class Host(int concurrency)
-	{
-		private readonly Lock _lock = new();
-		private DateTimeOffset _nextStart;
-		private DateTimeOffset _pausedUntil;
-		private TimeSpan _pause;
-
-		public SemaphoreSlim Slots { get; } = new(concurrency, concurrency);
-
-		public TimeSpan? Reserve(DateTimeOffset now, TimeSpan minDelay)
-		{
-			lock (_lock)
-			{
-				var start = Max(Max(now, _nextStart), _pausedUntil);
-				if (start > now)
-					return start - now;
-
-				_nextStart = now + minDelay;
-				return null;
-			}
-		}
-
-		public void Report(ResponseVerdict verdict, DateTimeOffset now, DomainRateLimiterOptions options)
-		{
-			lock (_lock)
-			{
-				if (verdict.Kind == ResponseVerdictKind.Blocked)
-				{
-					_pause = _pause == TimeSpan.Zero ? options.BlockedPause : Min(_pause * 2, options.MaxBlockedPause);
-					_pausedUntil = Max(_pausedUntil, now + (verdict.RetryAfter ?? _pause));
-				}
-				else if (verdict.Kind == ResponseVerdictKind.Accept)
-				{
-					_pause = TimeSpan.Zero;
-				}
-			}
-		}
-
-		private static DateTimeOffset Max(DateTimeOffset a, DateTimeOffset b) => a > b ? a : b;
-
-		private static TimeSpan Min(TimeSpan a, TimeSpan b) => a < b ? a : b;
-	}
-
-	private sealed class Release(SemaphoreSlim slots) : IDisposable
+	private sealed class Release(HostThrottle host) : IDisposable
 	{
 		private int _released;
 
 		public void Dispose()
 		{
 			if (Interlocked.Exchange(ref _released, 1) == 0)
-				slots.Release();
+				host.Exit();
 		}
 	}
 }

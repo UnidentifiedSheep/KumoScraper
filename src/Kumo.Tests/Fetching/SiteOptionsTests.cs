@@ -62,8 +62,8 @@ public sealed class SiteOptionsTests
 
 	private sealed class OtherLimiter : IRequestLimiter
 	{
-		public ValueTask<IDisposable> AcquireAsync(Request request, CancellationToken cancellationToken) => throw new NotSupportedException();
+		public ValueTask<IDisposable> AcquireAsync(Request request, FetchContext context, CancellationToken cancellationToken) => throw new NotSupportedException();
 
-		public void Report(Request request, ResponseVerdict verdict) => throw new NotSupportedException();
+		public void Report(Request request, FetchContext context, ResponseVerdict verdict) => throw new NotSupportedException();
 	}
 }

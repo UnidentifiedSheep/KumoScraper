@@ -22,6 +22,8 @@ public static class KumoFetchingServices
 			ServiceDescriptor.Singleton<IVerdictHandler, BlockHandler>(),
 		]);
 		services.TryAddSingleton<VerdictDispatcher>();
+		services.TryAddSingleton<HostThrottles>();
+		services.TryAddSingleton(new DomainRateLimiterOptions());
 		services.TryAddSingleton(typeof(IProxyLoader<>), typeof(JsonProxyLoader<>));
 		services.TryAddSingleton(typeof(IUserAgentLoader<>), typeof(JsonUserAgentLoader<>));
 		return services;

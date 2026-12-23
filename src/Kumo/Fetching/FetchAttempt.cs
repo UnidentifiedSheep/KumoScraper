@@ -20,9 +20,13 @@ internal sealed class FetchAttempt(
 	{
 		Response? response = null;
 		Exception? error = null;
-		Proxy? proxy;
 
-		using (await limiter.AcquireAsync(queued.Request, cancellationToken).ConfigureAwait(false))
+		// The proxy first: the limiter keeps a pace and a pause per proxy as well as per host.
+		var proxy = proxies is null ? null : await proxies.GetProxyAsync(queued.Request, cancellationToken).ConfigureAwait(false);
+		var agent = agents is null ? null : await agents.GetUserAgentAsync(queued.Request, cancellationToken).ConfigureAwait(false);
+		var context = new FetchContext(proxy, agent);
+
+		using (await limiter.AcquireAsync(queued.Request, context, cancellationToken).ConfigureAwait(false))
 		{
 			// The limiter wait ate the lease: give it back rather than download twice.
 			if (queued.LeasedUntil is { } leasedUntil && time.GetUtcNow() + site.Timeout >= leasedUntil)
@@ -32,11 +36,9 @@ internal sealed class FetchAttempt(
 				return;
 			}
 
-			proxy = proxies is null ? null : await proxies.GetProxyAsync(queued.Request, cancellationToken).ConfigureAwait(false);
-			var agent = agents is null ? null : await agents.GetUserAgentAsync(queued.Request, cancellationToken).ConfigureAwait(false);
 			try
 			{
-				response = await fetcher.FetchAsync(queued.Request, new FetchContext(proxy, agent), cancellationToken).ConfigureAwait(false);
+				response = await fetcher.FetchAsync(queued.Request, context, cancellationToken).ConfigureAwait(false);
 			}
 			catch (Exception e) when (e is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
 			{
@@ -45,7 +47,7 @@ internal sealed class FetchAttempt(
 		}
 
 		var verdict = ResponseClassifiers.Run(classifiers, queued.Request, response, error);
-		limiter.Report(queued.Request, verdict);
+		limiter.Report(queued.Request, context, verdict);
 		if (proxy is not null)
 			proxies!.Report(proxy, new FetchOutcome(queued.Request, response, error, verdict));
 
