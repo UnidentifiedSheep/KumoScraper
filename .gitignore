@@ -16,3 +16,6 @@ TestResults/
 *.db
 *.db-shm
 *.db-wal
+
+# Packages from dotnet pack
+artifacts/

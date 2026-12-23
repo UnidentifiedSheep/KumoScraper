@@ -1,11 +1,9 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <IsPackable>true</IsPackable>
+    <PackageId>KumoScraper.Storage.EntityFramework</PackageId>
     <Description>Kumo storage on Entity Framework Core, shared by the SQLite and Postgres providers.</Description>
   </PropertyGroup>
-  <ItemGroup>
-    <None Include="../../../README.md" Pack="true" PackagePath="/" />
-  </ItemGroup>
   <ItemGroup>
     <PackageReference Include="Microsoft.EntityFrameworkCore.Relational" />
   </ItemGroup>

@@ -1,11 +1,9 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
-    <IsPackable>true</IsPackable>
+    <!-- Not published until the provider exists. -->
+    <IsPackable>false</IsPackable>
     <Description>PostgreSQL storage for Kumo: runs, queues, journals, offsets and raw bodies.</Description>
   </PropertyGroup>
-  <ItemGroup>
-    <None Include="../../../README.md" Pack="true" PackagePath="/" />
-  </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="../EntityFramework/Kumo.Storage.EntityFramework.csproj" />
   </ItemGroup>

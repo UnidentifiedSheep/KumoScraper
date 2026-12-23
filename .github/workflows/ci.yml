@@ -16,3 +16,5 @@ jobs:
       - run: dotnet restore
       - run: dotnet build --no-restore -c Release
       - run: dotnet test --no-build -c Release
+      # Packages must keep building, not only the code.
+      - run: dotnet pack --no-build -c Release -o artifacts

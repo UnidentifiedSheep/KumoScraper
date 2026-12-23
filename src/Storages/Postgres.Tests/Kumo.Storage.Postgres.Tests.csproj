@@ -3,6 +3,9 @@
     <OutputType>Exe</OutputType>
     <!-- Test names use underscores. -->
     <NoWarn>$(NoWarn);CA1707</NoWarn>
+    <!-- No tests until the provider exists; dotnet test would fail on "zero tests ran". -->
+    <IsTestProject>false</IsTestProject>
+    <IsTestingPlatformApplication>false</IsTestingPlatformApplication>
   </PropertyGroup>
   <ItemGroup>
     <Using Include="Xunit" />

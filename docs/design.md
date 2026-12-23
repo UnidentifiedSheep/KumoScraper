@@ -39,6 +39,15 @@ Kumo.Storage.Sqlite   — провайдер SQLite: в памяти (тесты
 Kumo.Storage.Postgres — провайдер Postgres
 ```
 
+На nuget.org имя `Kumo` занято, поэтому пакеты называются `KumoScraper.*` (сборки и пространства имён — `Kumo.*`):
+`KumoScraper`, `KumoScraper.Abstractions`, `KumoScraper.Storage.EntityFramework`, `KumoScraper.Storage.Sqlite`,
+`KumoScraper.Testing` (это `Kumo.Tests.Base`). Postgres не публикуется, пока провайдера нет.
+
+**Релиз:** тег `v1.2.3` или `v1.2.3-alpha.1` → `.github/workflows/release.yml`: сборка, тесты, пакеты с версией
+из тега, публикация на nuget.org через Trusted Publishing (OIDC, имя пользователя nuget.org — секрет
+`NUGET_USER`, ключа в секретах нет), GitHub Release с пакетами (с дефисом в версии — pre-release).
+Без тега версия `0.0.0-dev`. `ci.yml` на каждый push и PR собирает, тестирует и проверяет упаковку.
+
 Хранилища зависят только от абстракций. Весь код, тесты и сэмплы лежат в `src/`;
 хранилища и их тесты — в `src/Storages/` (в решении — папка `Storages`).
 

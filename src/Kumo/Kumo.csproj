@@ -1,11 +1,9 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <IsPackable>true</IsPackable>
+    <PackageId>KumoScraper</PackageId>
     <Description>Targeted web scraping framework: typed pages, processors and resumable pipelines.</Description>
   </PropertyGroup>
-  <ItemGroup>
-    <None Include="../../README.md" Pack="true" PackagePath="/" />
-  </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="../Kumo.Abstractions/Kumo.Abstractions.csproj" />
   </ItemGroup>
