@@ -8,6 +8,7 @@
   </Folder>
   <Project Path="src/Kumo.Abstractions/Kumo.Abstractions.csproj" />
   <Project Path="src/Kumo/Kumo.csproj" />
+  <Project Path="src/Kumo.Cli/Kumo.Cli.csproj" />
   <Project Path="src/Kumo.Tests.Base/Kumo.Tests.Base.csproj" />
   <Project Path="src/Kumo.Tests/Kumo.Tests.csproj" />
   <Project Path="src/Kumo.Samples.Shop/Kumo.Samples.Shop.csproj" />

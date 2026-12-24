@@ -5,17 +5,19 @@ using System.Text;
 
 namespace Kumo.Tests.Rotation;
 
-/// <summary>A plain HTTP proxy that answers by itself with its name, optionally asking for Basic credentials.</summary>
+/// <summary>A plain HTTP proxy that answers by itself with its name, optionally asking for Basic credentials; a CONNECT goes through to <c>tunnelTo</c>, whatever host it names.</summary>
 internal sealed class TestProxy : IAsyncDisposable
 {
 	private readonly TcpListener _listener = new(IPAddress.Loopback, 0);
 	private readonly CancellationTokenSource _stop = new();
 	private readonly string? _expected;
+	private readonly IPEndPoint? _tunnelTo;
 	private readonly Task _accepting;
 
-	public TestProxy(string name, string? user = null, string? password = null)
+	public TestProxy(string name, string? user = null, string? password = null, IPEndPoint? tunnelTo = null)
 	{
 		Name = name;
+		_tunnelTo = tunnelTo;
 		_expected = user is null ? null : "Basic " + Convert.ToBase64String(Encoding.ASCII.GetBytes($"{user}:{password}"));
 		_listener.Start();
 		_accepting = AcceptAsync();
@@ -72,8 +74,24 @@ internal sealed class TestProxy : IAsyncDisposable
 			}
 
 			Served.Enqueue(requestLine!);
+			if (requestLine!.StartsWith("CONNECT ", StringComparison.Ordinal) && _tunnelTo is { } target)
+			{
+				await TunnelAsync(stream, target);
+				return;
+			}
+
 			await WriteAsync(stream, "200 OK", "Content-Type: text/html\r\n", $"<h1>{Name}</h1>");
 		}
+	}
+
+	// Bytes both ways until either side closes; TLS goes through untouched.
+	private async Task TunnelAsync(NetworkStream client, IPEndPoint target)
+	{
+		using var upstream = new TcpClient();
+		await upstream.ConnectAsync(target, _stop.Token);
+		await client.WriteAsync("HTTP/1.1 200 Connection Established\r\n\r\n"u8.ToArray(), _stop.Token);
+		var server = upstream.GetStream();
+		await Task.WhenAny(client.CopyToAsync(server, _stop.Token), server.CopyToAsync(client, _stop.Token));
 	}
 
 	private static async Task WriteAsync(NetworkStream stream, string status, string headers, string body)

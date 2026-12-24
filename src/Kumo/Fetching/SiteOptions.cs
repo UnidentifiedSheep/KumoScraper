@@ -90,6 +90,9 @@ public sealed class SiteOptions
 	/// <summary>How often requests to one host may start through one proxy; a block through a proxy pauses only that proxy there.</summary>
 	public Rate? ProxyRate { get; set; }
 
+	/// <summary>With <see cref="ProxyConcurrency"/>: a proxy that misses an answer gets half as many requests at once, each answer gives one back, up to <see cref="ProxyConcurrency"/>.</summary>
+	public bool AdaptiveProxyConcurrency { get; set; }
+
 	/// <summary>Requests through one proxy at once, to any host; when sites share a proxy, the smallest wins. Workers beyond what the proxies take are not started.</summary>
 	public int? ProxyConcurrency
 	{
@@ -277,6 +280,9 @@ public sealed class SiteOptions
 
 	internal void Validate()
 	{
+		if (AdaptiveProxyConcurrency && ProxyConcurrency is null)
+			throw new InvalidOperationException($"Site '{Name}' adapts its proxy concurrency but sets no ProxyConcurrency to adapt beneath.");
+
 		if (ProxyCheck is null)
 			return;
 

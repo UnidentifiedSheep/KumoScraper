@@ -51,9 +51,10 @@ internal sealed class FetchAttempt(
 		}
 
 		var verdict = ResponseClassifiers.Run(classifiers, queued.Request, response, error, queued.Attempts);
-		limiter.Report(queued.Request, context, verdict);
+		var outcome = new FetchOutcome(queued.Request, response, error, verdict) { Attempt = queued.Attempts };
+		limiter.Report(context, outcome);
 		if (proxy is not null)
-			proxies!.Report(proxy, new FetchOutcome(queued.Request, response, error, verdict));
+			proxies!.Report(proxy, outcome);
 
 		await verdicts.HandleAsync(new Attempt(runId, queued, response, verdict, retries, direct, proxy, site), cancellationToken).ConfigureAwait(false);
 	}

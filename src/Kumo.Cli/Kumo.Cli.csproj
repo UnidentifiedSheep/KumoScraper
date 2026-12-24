@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <IsPackable>true</IsPackable>
+    <PackAsTool>true</PackAsTool>
+    <ToolCommandName>kumo</ToolCommandName>
+    <PackageId>KumoScraper.Cli</PackageId>
+    <Description>The kumo tool: runs, stats, requests, failures, journals and stored pages of a Kumo SQLite database, without the pipeline's types.</Description>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Kumo/Kumo.csproj" />
+    <ProjectReference Include="../Storages/Sqlite/Kumo.Storage.Sqlite.csproj" />
+  </ItemGroup>
+</Project>

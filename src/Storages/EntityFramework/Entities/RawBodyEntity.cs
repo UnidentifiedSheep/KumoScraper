@@ -6,7 +6,7 @@ internal sealed class RawBodyEntity
 	{
 		Key = $"{runId:N}/{Guid.NewGuid():N}";
 		RunId = runId;
-		Body = Brotli.Compress(body);
+		(Body, Encoding) = BodyEncoding.Encode(body);
 	}
 
 	private RawBodyEntity()
@@ -19,8 +19,11 @@ internal sealed class RawBodyEntity
 
 	public Guid RunId { get; private set; }
 
-	/// <summary>Brotli-compressed.</summary>
+	/// <summary>As <see cref="Encoding"/> says.</summary>
 	public byte[] Body { get; private set; }
 
-	public byte[] Decompress() => Brotli.Decompress(Body);
+	/// <summary><see cref="BodyEncoding.Brotli"/> (also every body stored before there was a choice) or <see cref="BodyEncoding.Plain"/>.</summary>
+	public int Encoding { get; private set; }
+
+	public byte[] Decompress() => BodyEncoding.Decode(Body, Encoding);
 }

@@ -63,6 +63,17 @@ public sealed class DomainRateLimiter : IRequestLimiter
 		HostOf(request).Report(context.Proxy?.Address, verdict, _time.GetUtcNow(), _defaults);
 	}
 
+	// No answer at all says the proxy is overloaded; a body over the limit or any status does not.
+	public void Report(FetchContext context, FetchOutcome outcome)
+	{
+		ArgumentNullException.ThrowIfNull(context);
+		ArgumentNullException.ThrowIfNull(outcome);
+
+		Report(outcome.Request, context, outcome.Verdict);
+		if (_site.AdaptiveProxyConcurrency && ProxyOf(context) is { } proxy)
+			proxy.Adapt(answered: outcome.Response is not null || outcome.Error is InvalidDataException);
+	}
+
 	private HostThrottle HostOf(Request request)
 	{
 		ArgumentNullException.ThrowIfNull(request);

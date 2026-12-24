@@ -202,6 +202,37 @@ public sealed class DomainRateLimiterTests
 	}
 
 	[Fact]
+	public void An_adapting_proxy_halves_on_a_missed_answer_and_grows_back_one_at_a_time()
+	{
+		var gates = new ProxyGates();
+		var site = new SiteOptions("shop") { ProxyConcurrency = 4, AdaptiveProxyConcurrency = true };
+		var limiter = new DomainRateLimiter(site, _hosts, new DomainRateLimiterOptions { MinDelay = TimeSpan.Zero }, _time, gates);
+		var viaA = new FetchContext(A);
+		var allowed = new List<int>();
+
+		foreach (var answered in new[] { false, false, false, true, true, true, true, true })
+		{
+			limiter.Report(viaA, Outcome(answered));
+			allowed.Add(gates.For(A.Address).Allowed);
+		}
+
+		Assert.Equal([2, 1, 1, 2, 3, 4, 4, 4], allowed);
+		Assert.Throws<InvalidOperationException>(() => new SiteOptions("shop") { AdaptiveProxyConcurrency = true }.Validate());
+	}
+
+	[Fact]
+	public async Task A_proxy_does_not_adapt_unless_asked()
+	{
+		var gates = new ProxyGates();
+		var limiter = new DomainRateLimiter(new SiteOptions("shop") { ProxyConcurrency = 4 }, _hosts, new DomainRateLimiterOptions { MinDelay = TimeSpan.Zero }, _time, gates);
+		(await limiter.AcquireAsync(Get("https://a.test/1"), new FetchContext(A), Token)).Dispose();
+
+		limiter.Report(new FetchContext(A), Outcome(answered: false));
+
+		Assert.Equal(4, gates.For(A.Address).Allowed);
+	}
+
+	[Fact]
 	public async Task Workers_stop_at_what_the_proxies_take_at_once()
 	{
 		var site = new SiteOptions("shop") { Workers = 10 };
@@ -215,6 +246,13 @@ public sealed class DomainRateLimiterTests
 		Assert.Equal(6, SiteFetcherFactory.WorkersFor(site, defaults, proxies, NullLogger.Instance));
 		Assert.Equal(10, SiteFetcherFactory.WorkersFor(site, defaults, null, NullLogger.Instance));
 		Assert.Throws<ArgumentOutOfRangeException>(() => site.ProxyConcurrency = 0);
+	}
+
+	private static FetchOutcome Outcome(bool answered)
+	{
+		var request = Get("https://a.test/1");
+		var response = answered ? new Response { Request = request, Url = request.Url, StatusCode = 200 } : null;
+		return new FetchOutcome(request, response, answered ? null : new TimeoutException("no answer"), answered ? ResponseVerdict.Accept : ResponseVerdict.Retry("timeout"));
 	}
 
 	private DomainRateLimiter Limiter(DomainRateLimiterOptions options, SiteOptions? site = null)

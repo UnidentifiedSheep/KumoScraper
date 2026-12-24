@@ -1,12 +1,25 @@
 namespace Kumo.Fetching;
 
-/// <summary>At most so many holders at once, the rest wait in turn; the limit only tightens.</summary>
+/// <summary>At most so many holders at once, the rest wait in turn; the limit only tightens, but may adapt beneath it.</summary>
 internal sealed class ConcurrencyGate
 {
 	private readonly Lock _lock = new();
 	private readonly LinkedList<TaskCompletionSource> _waiting = [];
 	private int _limit = int.MaxValue;
+	private int _adapted = int.MaxValue;
 	private int _active;
+
+	/// <summary>What it lets in now.</summary>
+	public int Allowed
+	{
+		get
+		{
+			lock (_lock)
+				return AllowedNow;
+		}
+	}
+
+	private int AllowedNow => Math.Min(_limit, _adapted);
 
 	/// <summary>When several users share the gate, the smallest limit wins.</summary>
 	public void Tighten(int limit)
@@ -15,13 +28,24 @@ internal sealed class ConcurrencyGate
 			_limit = Math.Min(_limit, limit);
 	}
 
+	/// <summary>Beneath the limit: half as many after a missed answer, one more with each answer, never below one.</summary>
+	public void Adapt(bool answered)
+	{
+		lock (_lock)
+		{
+			var now = AllowedNow;
+			_adapted = answered ? Math.Min(_limit, now + 1) : Math.Max(1, now / 2);
+			Admit();
+		}
+	}
+
 	public async ValueTask EnterAsync(CancellationToken cancellationToken)
 	{
 		TaskCompletionSource turn;
 		LinkedListNode<TaskCompletionSource> node;
 		lock (_lock)
 		{
-			if (_active < _limit)
+			if (_active < AllowedNow)
 			{
 				_active++;
 				return;
@@ -41,12 +65,17 @@ internal sealed class ConcurrencyGate
 		lock (_lock)
 		{
 			_active--;
-			while (_active < _limit && _waiting.First is { } next)
-			{
-				_waiting.RemoveFirst();
-				_active++;
-				next.Value.TrySetResult();
-			}
+			Admit();
+		}
+	}
+
+	private void Admit()
+	{
+		while (_active < AllowedNow && _waiting.First is { } next)
+		{
+			_waiting.RemoveFirst();
+			_active++;
+			next.Value.TrySetResult();
 		}
 	}
 

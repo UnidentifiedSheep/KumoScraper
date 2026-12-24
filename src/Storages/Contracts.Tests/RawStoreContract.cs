@@ -16,6 +16,13 @@ public abstract class RawStoreContract : IAsyncLifetime
 
 	protected abstract Task<Guid> CreateRunAsync();
 
+	protected static byte[] RandomBytes(int count)
+	{
+		var bytes = new byte[count];
+		new Random(7).NextBytes(bytes);
+		return bytes;
+	}
+
 	public virtual ValueTask DisposeAsync()
 	{
 		GC.SuppressFinalize(this);
@@ -26,6 +33,28 @@ public abstract class RawStoreContract : IAsyncLifetime
 	public async Task Body_round_trips()
 	{
 		var body = Encoding.UTF8.GetBytes(string.Concat(Enumerable.Repeat("<div class='item'>OC90</div>", 500)));
+
+		var key = await Store.PutAsync(await CreateRunAsync(), body, Token);
+
+		Assert.Equal(body, (await Store.GetAsync(key, Token)).ToArray());
+	}
+
+	[Theory]
+	[InlineData(new byte[] { 0xFF, 0xD8, 0xFF, 0xE0, 1, 2, 3 })]
+	[InlineData(new byte[] { 0x89, (byte)'P', (byte)'N', (byte)'G', 13, 10, 26, 10, 0 })]
+	public async Task Compressed_formats_round_trip(byte[] start)
+	{
+		var body = start.Concat(RandomBytes(4096)).ToArray();
+
+		var key = await Store.PutAsync(await CreateRunAsync(), body, Token);
+
+		Assert.Equal(body, (await Store.GetAsync(key, Token)).ToArray());
+	}
+
+	[Fact]
+	public async Task A_body_that_does_not_compress_round_trips()
+	{
+		var body = RandomBytes(10_000);
 
 		var key = await Store.PutAsync(await CreateRunAsync(), body, Token);
 

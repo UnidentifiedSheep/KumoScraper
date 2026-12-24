@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Net;
+using System.Net.Security;
 using System.Net.Sockets;
 using Kumo.Abstractions.Http;
 using Kumo.Abstractions.Processing;
@@ -62,6 +63,34 @@ public sealed class ProxyRunTests : IDisposable
 
 		Assert.Equal(RunStatus.Completed, run.Status);
 		Assert.Equal([new Title("guarded")], sink.Items);
+	}
+
+	[Fact]
+	public async Task An_https_site_is_reached_through_a_tunnel_of_a_guarded_proxy()
+	{
+		await using var site = new TestTlsSite("secure", "shop.test");
+		await using var proxy = new TestProxy("tunnel", "u", "s3cret", site.EndPoint);
+		await File.WriteAllTextAsync(_file, $$"""[{ "address": "{{proxy.Address}}", "user": "u", "password": "s3cret" }]""", Token);
+		var sink = new TitleSink();
+		await using var provider = await BuildAsync(p => p.Site("shop", s =>
+			{
+				s.PollInterval = Poll;
+				s.SetProxies(_file).Start<TitlePage>("https://shop.test/a");
+				s.SetHttpHandler(() => new SocketsHttpHandler
+				{
+					Proxy = new ContextProxy(),
+					UseProxy = true,
+					SslOptions = new SslClientAuthenticationOptions { RemoteCertificateValidationCallback = (_, certificate, _, _) => site.Trusts(certificate) },
+				});
+			})
+			.Select("titles", (TitlePage page) => new Title(page.Title))
+			.SaveTo(sink));
+
+		var run = await provider.GetRequiredService<IKumoRunner>().RunAsync("test", Token);
+
+		Assert.Equal(RunStatus.Completed, run.Status);
+		Assert.Equal([new Title("secure")], sink.Items);
+		Assert.Equal("CONNECT shop.test:443 HTTP/1.1", Assert.Single(proxy.Served));
 	}
 
 	[Fact]

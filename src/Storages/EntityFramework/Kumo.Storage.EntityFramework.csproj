@@ -11,4 +11,8 @@
   <ItemGroup>
     <ProjectReference Include="../../Kumo.Abstractions/Kumo.Abstractions.csproj" />
   </ItemGroup>
+  <ItemGroup>
+    <!-- The tool reads the tables without the pipeline's types. -->
+    <InternalsVisibleTo Include="Kumo.Cli" />
+  </ItemGroup>
 </Project>

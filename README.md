@@ -17,6 +17,7 @@ intermediate result in a database, and can resume a stopped run or reprocess sto
 | `KumoScraper.Storage.Sqlite` | Storage in a SQLite file or in memory |
 | `KumoScraper.Storage.EntityFramework` | Shared EF Core storage (comes with the SQLite package) |
 | `KumoScraper.Testing` | Build pages from saved files to test pages, navigators and processors without network |
+| `KumoScraper.Cli` | The `kumo` tool: runs, stats, requests, failures, journals and stored pages of a SQLite database |
 
 ```bash
 dotnet add package KumoScraper --prerelease
@@ -417,6 +418,7 @@ p.Site("shop", s =>
     s.HostConcurrency = 2;                 // requests to one host at once
     s.ProxyRate = Rate.PerMinute(20);      // through one proxy to one host; a block then pauses only that proxy
     s.ProxyConcurrency = 4;                // through one proxy at once, to any host; workers beyond what proxies take are not started
+    s.AdaptiveProxyConcurrency = true;     // a proxy that misses an answer gets half as many, each answer one back
     s.Workers = 4;                         // requests of this site in progress at once (not what a host sees)
     s.QueueOrder = QueueOrder.ChildrenFirst;  // the default: a card's JSON and images right after the card; Fifo: as queued
     s.MaxRequestsOf<SearchPage>(2);        // a trial run: 2 listing pages and everything under them
@@ -687,6 +689,24 @@ using Kumo.Abstractions.Failures;
 
 builder.Services.AddSingleton<IKumoExceptionHandler, MyHandler>();
 ```
+
+### Looking into the database
+
+The `kumo` tool reads a SQLite database as it is stored, so it needs none of your types and never writes to it:
+
+```bash
+dotnet tool install -g KumoScraper.Cli --prerelease
+
+kumo runs shop.db
+kumo stats shop.db 7f3a                                # a run by the start of its id
+kumo requests shop.db 7f3a --status rejected
+kumo failures shop.db 7f3a
+kumo items shop.db 7f3a --stage ProductProcessor       # a step's journal, as JSON
+kumo pages shop.db 7f3a --export pages/                # bodies unpacked, one file each, and index.jsonl
+```
+
+Bodies are kept brotli-compressed, except those of formats that are compressed already (images, archives,
+fonts, video) and those brotli does not make smaller.
 
 ## Testing
 
