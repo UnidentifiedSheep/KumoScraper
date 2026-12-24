@@ -24,6 +24,7 @@ public static class KumoFetchingServices
 		]);
 		services.TryAddSingleton<VerdictDispatcher>();
 		services.TryAddSingleton<HostThrottles>();
+		services.TryAddSingleton<ProxyGates>();
 		services.TryAddSingleton(new DomainRateLimiterOptions());
 		services.TryAddSingleton(typeof(IProxyLoader<>), typeof(JsonProxyLoader<>));
 		services.TryAddSingleton(typeof(IUserAgentLoader<>), typeof(JsonUserAgentLoader<>));

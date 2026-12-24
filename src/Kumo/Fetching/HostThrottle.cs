@@ -6,56 +6,22 @@ namespace Kumo.Fetching;
 internal sealed class HostThrottle
 {
 	private readonly Lock _lock = new();
-	private readonly LinkedList<TaskCompletionSource> _waiting = [];
+	private readonly ConcurrencyGate _gate = new();
 	private readonly Dictionary<Uri, Lane> _proxies = [];
 	private readonly Lane _host = new();
-	private int _concurrency = int.MaxValue;
-	private int _active;
 
 	/// <summary>Limits only tighten: when sites share a host, the strictest wins.</summary>
 	public void Tighten(Rate rate, int concurrency)
 	{
 		lock (_lock)
-		{
 			_host.Tighten(rate);
-			_concurrency = Math.Min(_concurrency, concurrency);
-		}
+
+		_gate.Tighten(concurrency);
 	}
 
-	public async ValueTask EnterAsync(CancellationToken cancellationToken)
-	{
-		TaskCompletionSource turn;
-		LinkedListNode<TaskCompletionSource> node;
-		lock (_lock)
-		{
-			if (_active < _concurrency)
-			{
-				_active++;
-				return;
-			}
+	public ValueTask EnterAsync(CancellationToken cancellationToken) => _gate.EnterAsync(cancellationToken);
 
-			turn = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-			node = _waiting.AddLast(turn);
-		}
-
-		// A turn handed over before the cancellation stays ours; the caller gives it back.
-		await using (cancellationToken.Register(() => Cancel(node, cancellationToken)).ConfigureAwait(false))
-			await turn.Task.ConfigureAwait(false);
-	}
-
-	public void Exit()
-	{
-		lock (_lock)
-		{
-			_active--;
-			while (_active < _concurrency && _waiting.First is { } next)
-			{
-				_waiting.RemoveFirst();
-				_active++;
-				next.Value.TrySetResult();
-			}
-		}
-	}
+	public void Exit() => _gate.Exit();
 
 	/// <summary>Null when the request may start now; otherwise how long to wait before asking again.</summary>
 	public TimeSpan? Reserve(DateTimeOffset now, Uri? proxy, Rate? proxyRate, double random)
@@ -95,19 +61,6 @@ internal sealed class HostThrottle
 			lane.Tighten(limit);
 
 		return lane;
-	}
-
-	private void Cancel(LinkedListNode<TaskCompletionSource> node, CancellationToken cancellationToken)
-	{
-		lock (_lock)
-		{
-			if (node.List is null)
-				return;
-
-			_waiting.Remove(node);
-		}
-
-		node.Value.TrySetCanceled(cancellationToken);
 	}
 
 	private static DateTimeOffset Max(DateTimeOffset first, DateTimeOffset second) => first > second ? first : second;

@@ -1,6 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <IsPackable>true</IsPackable>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
     <PackageId>KumoScraper.Testing</PackageId>
     <Description>Helpers for testing Kumo pages, navigators and processors without network.</Description>
   </PropertyGroup>

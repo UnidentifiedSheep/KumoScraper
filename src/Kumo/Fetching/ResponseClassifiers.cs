@@ -13,12 +13,13 @@ public static class ResponseClassifiers
 	}
 
 	/// <summary>Starts from Accept for a response, Retry for an error; a throwing classifier fails the request.</summary>
-	public static ResponseVerdict Run(IReadOnlyList<IResponseClassifier> chain, Request request, Response? response, Exception? error)
+	/// <param name="attempt">This attempt's number, from 1; blocks do not count.</param>
+	public static ResponseVerdict Run(IReadOnlyList<IResponseClassifier> chain, Request request, Response? response, Exception? error, int attempt = 1)
 	{
 		ArgumentNullException.ThrowIfNull(chain);
 
 		var start = error is null ? ResponseVerdict.Accept : ResponseVerdict.Retry(Describe(error));
-		var outcome = new FetchOutcome(request, response, error, start);
+		var outcome = new FetchOutcome(request, response, error, start) { Attempt = attempt };
 		foreach (var classifier in chain)
 		{
 			try

@@ -12,6 +12,7 @@ using Kumo.Sinks;
 using Kumo.Storage.EntityFramework;
 using Kumo.Storage.Sqlite;
 using Kumo.Tests.Fetching;
+using Kumo.Tests.Testing;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using static Kumo.Tests.Fetching.FakeHttp;
@@ -214,31 +215,6 @@ public sealed class RunHousekeepingTests
 		{
 			_items.Enqueue(item);
 			return ValueTask.CompletedTask;
-		}
-	}
-
-	private sealed class LogCollector : ILoggerProvider
-	{
-		private readonly ConcurrentQueue<string> _messages = new();
-
-		public IReadOnlyList<string> Messages => [.. _messages];
-
-		public ILogger CreateLogger(string categoryName) => new Collector(_messages);
-
-		public void Dispose()
-		{
-		}
-
-		private sealed class Collector(ConcurrentQueue<string> messages) : ILogger
-		{
-			public IDisposable? BeginScope<TState>(TState state)
-				where TState : notnull
-				=> null;
-
-			public bool IsEnabled(LogLevel logLevel) => true;
-
-			public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
-				=> messages.Enqueue(formatter(state, exception));
 		}
 	}
 

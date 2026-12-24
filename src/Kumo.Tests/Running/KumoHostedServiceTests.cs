@@ -45,6 +45,42 @@ public sealed class KumoHostedServiceTests : IDisposable
 	}
 
 	[Fact]
+	public async Task Stopping_when_done_waits_for_every_pipeline_that_runs_on_start()
+	{
+		var http = new FakeHttp()
+			.On("https://shop.test/a", Ok("<h1>a</h1>"))
+			.On("https://slow.test/a", async (request, token) =>
+			{
+				await Task.Delay(300, token);
+				return await Ok("<h1>slow</h1>")(request, token);
+			});
+		var builder = Host.CreateApplicationBuilder();
+		builder.Services
+			.AddSingleton(new KumoOptions { PollInterval = Poll })
+			.AddSingleton(new DomainRateLimiterOptions { MinDelay = TimeSpan.Zero })
+			.AddKumoSqlite(_database)
+			.AddKumo(k => k
+				.AddPipeline("test", p => p.Site("shop", s => Pages(s, http, "https://shop.test/a")))
+				.AddPipeline("slow", p => p.Site("slow", s => Pages(s, http, "https://slow.test/a")))
+				.RunOnStart("test", o => o.StopApplicationWhenDone = true)
+				.RunOnStart("slow"));
+		using var host = builder.Build();
+		await host.Services.MigrateKumoAsync(Token);
+
+		await RunUntilStoppedAsync(host);
+
+		var store = host.Services.GetRequiredService<IKumoStore>();
+		Assert.Equal(RunStatus.Completed, (await store.ListRunsAsync("test", Token))[0].Status);
+		Assert.Equal(RunStatus.Completed, (await store.ListRunsAsync("slow", Token))[0].Status);
+
+		static void Pages(SiteOptions site, FakeHttp http, string url)
+		{
+			site.PollInterval = Poll;
+			site.SetHttpHandler(() => new Shared(http)).Start<TitlePage>(url);
+		}
+	}
+
+	[Fact]
 	public async Task Stopped_host_cancels_the_run_and_the_next_start_resumes_it()
 	{
 		var gate = new TaskCompletionSource();

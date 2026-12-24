@@ -9,7 +9,9 @@ internal sealed record Attempt(
 	Response? Response,
 	ResponseVerdict Verdict,
 	IRetryStrategy Retries,
-	DirectSinks? Direct = null)
+	DirectSinks? Direct = null,
+	Proxy? Proxy = null)
 {
-	public string Reason => Verdict.Reason ?? Verdict.Kind.ToString();
+	/// <summary>With the proxy it went through, so a bad answer can be told from a bad proxy.</summary>
+	public string Reason => (Verdict.Reason ?? Verdict.Kind.ToString()) + (Proxy is { } proxy ? $" (via {KumoHttp.Describe(proxy)})" : "");
 }

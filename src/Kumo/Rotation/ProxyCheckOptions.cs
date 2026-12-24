@@ -30,7 +30,18 @@ public sealed class ProxyCheckOptions
 		}
 	} = 10;
 
-	/// <summary>The first wait before a dead proxy is checked again; it doubles up to 30 minutes.</summary>
+	/// <summary>How long requests wait for a proxy to pass a recheck when none is alive, rechecking every <see cref="Recheck"/>; then the run fails. Zero: it fails at once.</summary>
+	public TimeSpan WaitForLive
+	{
+		get;
+		set
+		{
+			ArgumentOutOfRangeException.ThrowIfLessThan(value, TimeSpan.Zero);
+			field = value;
+		}
+	} = TimeSpan.FromMinutes(5);
+
+	/// <summary>The first wait before a dead proxy is checked again; it doubles up to 30 minutes, but not while no proxy is alive.</summary>
 	public TimeSpan Recheck
 	{
 		get;

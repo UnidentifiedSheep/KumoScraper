@@ -84,6 +84,12 @@ internal sealed partial class RunExecution
 		if (_mode.ReleaseLeases)
 			await ReleaseAllLeasesAsync(cancellationToken).ConfigureAwait(false);
 
+		if (_mode.Offline)
+		{
+			foreach (var step in _plan.Steps.Where(s => s.Direct))
+				LogDirectLeftOut(_logger, step.Name);
+		}
+
 		// Direct sinks have no journal to read: their site's fetcher feeds them.
 		foreach (var step in _plan.Steps.Where(s => !s.Direct && (!_mode.Offline || !s.MakesRequests)))
 		{
@@ -176,7 +182,7 @@ internal sealed partial class RunExecution
 		if (interval <= TimeSpan.Zero || now - progress.LastAt < interval)
 			return;
 
-		progress.Done = await _statistics.LogProgressAsync(_run.Id, now - progress.StartedAt, now - progress.LastAt, progress.Done).ConfigureAwait(false);
+		progress.Done = await _statistics.LogProgressAsync(_run.Id, _mode, now - progress.StartedAt, now - progress.LastAt, progress.Done).ConfigureAwait(false);
 		progress.LastAt = now;
 	}
 
@@ -283,6 +289,9 @@ internal sealed partial class RunExecution
 
 	[LoggerMessage(Level = LogLevel.Warning, Message = "Step {Step} keeps {Saved} workers in this run; the new value {Configured} applies from the next run.")]
 	private static partial void LogParallelismKept(ILogger logger, string step, int saved, int configured);
+
+	[LoggerMessage(Level = LogLevel.Warning, Message = "Direct sink {Step} is left out of reprocessing: its pages come only from the fetcher.")]
+	private static partial void LogDirectLeftOut(ILogger logger, string step);
 
 	[LoggerMessage(Level = LogLevel.Error, Message = "A loop of run {RunId} failed while the run was stopping.")]
 	private static partial void LogStopFailed(ILogger logger, Exception exception, Guid runId);

@@ -55,6 +55,16 @@ public sealed record Request
 		return this with { Meta = meta };
 	}
 
+	/// <summary>A copy with header <paramref name="name"/> set; the request's own headers win over the site's.</summary>
+	public Request WithHeader(string name, string value)
+	{
+		ArgumentException.ThrowIfNullOrWhiteSpace(name);
+		ArgumentNullException.ThrowIfNull(value);
+
+		var headers = new Dictionary<string, string>(Headers ?? new Dictionary<string, string>(), StringComparer.OrdinalIgnoreCase) { [name] = value };
+		return this with { Headers = headers };
+	}
+
 	private static Uri ToUri(string url)
 	{
 		ArgumentException.ThrowIfNullOrWhiteSpace(url);

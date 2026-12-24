@@ -14,6 +14,7 @@ internal sealed partial class FailurePolicy(IKumoExceptionHandler handler, IKumo
 	private static readonly TimeSpan MaxDelay = TimeSpan.FromDays(49);
 
 	private readonly TaskCompletionSource _stopped = new(TaskCreationOptions.RunContinuationsAsynchronously);
+	private int _stopping;
 
 	/// <summary>Faults with the exception that stopped the run.</summary>
 	public Task Stopped => _stopped.Task;
@@ -49,6 +50,13 @@ internal sealed partial class FailurePolicy(IKumoExceptionHandler handler, IKumo
 
 		if (decision.Action == FailureAction.Retry && decision.Delay > MaxDelay)
 			decision = FailureDecision.Retry(MaxDelay);
+
+		// The run stops once: workers that hit the same wall after the first are not news.
+		if (decision.Action == FailureAction.Stop && Interlocked.Exchange(ref _stopping, 1) == 1)
+		{
+			LogStopAgain(logger, failure.Exception, failure.Kind, failure.Stage);
+			return decision;
+		}
 
 		Log(failure, decision);
 		if (decision.Action == FailureAction.Stop)
@@ -98,6 +106,9 @@ internal sealed partial class FailurePolicy(IKumoExceptionHandler handler, IKumo
 
 	[LoggerMessage(Level = LogLevel.Critical, Message = "{Kind} failure in {Stage} at {At}, attempt {Attempt}; the run stops.")]
 	private static partial void LogStop(ILogger logger, Exception exception, FailureKind kind, string stage, string at, int attempt);
+
+	[LoggerMessage(Level = LogLevel.Debug, Message = "{Kind} failure in {Stage} while the run is already stopping.")]
+	private static partial void LogStopAgain(ILogger logger, Exception exception, FailureKind kind, string stage);
 
 	[LoggerMessage(Level = LogLevel.Critical, Message = "The exception handler failed on a {Kind} failure in {Stage}; the run stops.")]
 	private static partial void LogHandlerFailed(ILogger logger, Exception exception, FailureKind kind, string stage);

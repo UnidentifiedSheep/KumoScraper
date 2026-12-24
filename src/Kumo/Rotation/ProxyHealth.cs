@@ -20,6 +20,8 @@ internal sealed partial class ProxyHealth : IAsyncDisposable
 	private readonly ConcurrentDictionary<Task, byte> _watching = new();
 	private readonly Lock _lock = new();
 	private TaskCompletionSource _changed = Signal();
+	private TaskCompletionSource _hurry = Signal();
+	private DateTimeOffset? _starvingSince;
 
 	// Checks whose answer can still bring a proxy in; rechecks of dead ones are not among them.
 	private int _pending;
@@ -62,6 +64,27 @@ internal sealed partial class ProxyHealth : IAsyncDisposable
 	}
 
 	public bool IsAlive(Proxy proxy) => _states.TryGetValue(proxy, out var state) && state == State.Alive;
+
+	/// <summary>No proxy is alive and no check can bring one in: dead ones are rechecked at once and then every <see cref="ProxyCheckOptions.Recheck"/>. Returns since when.</summary>
+	public DateTimeOffset Starve()
+	{
+		TaskCompletionSource hurry;
+		DateTimeOffset since;
+		lock (_lock)
+		{
+			if (_starvingSince is { } already)
+				return already;
+
+			since = _time.GetUtcNow();
+			_starvingSince = since;
+			hurry = _hurry;
+			_hurry = Signal();
+		}
+
+		LogStarving(_logger, _site, _options.WaitForLive);
+		hurry.TrySetResult();
+		return since;
+	}
 
 	public void Start(IEnumerable<Proxy> proxies)
 	{
@@ -125,12 +148,35 @@ internal sealed partial class ProxyHealth : IAsyncDisposable
 		do
 		{
 			LogDead(_logger, proxy, _site, delay);
-			await Task.Delay(delay, _time, _stop.Token).ConfigureAwait(false);
-			delay = delay * 2 < LongestRecheck ? delay * 2 : LongestRecheck;
+			await SleepAsync(delay).ConfigureAwait(false);
+			delay = IsStarving ? _options.Recheck : delay * 2 < LongestRecheck ? delay * 2 : LongestRecheck;
 		}
 		while (!await CheckAsync(proxy).ConfigureAwait(false));
 
 		Revive(proxy);
+	}
+
+	private bool IsStarving
+	{
+		get
+		{
+			lock (_lock)
+				return _starvingSince is not null;
+		}
+	}
+
+	// Cut short when the site runs out of live proxies: a recheck half an hour away is too far then.
+	private async Task SleepAsync(TimeSpan delay)
+	{
+		Task hurry;
+		lock (_lock)
+			hurry = _hurry.Task;
+
+		using var wake = CancellationTokenSource.CreateLinkedTokenSource(_stop.Token);
+		var sleeping = Task.Delay(delay, _time, wake.Token);
+		await Task.WhenAny(sleeping, hurry).ConfigureAwait(false);
+		await wake.CancelAsync().ConfigureAwait(false);
+		_stop.Token.ThrowIfCancellationRequested();
 	}
 
 	private async Task<bool> CheckAsync(Proxy proxy)
@@ -159,6 +205,9 @@ internal sealed partial class ProxyHealth : IAsyncDisposable
 		{
 			_states[proxy] = alive ? State.Alive : State.Dead;
 			_pending--;
+			if (alive)
+				_starvingSince = null;
+
 			if (first && --_firstChecks == 0)
 			{
 				var states = _states.Values.ToArray();
@@ -175,6 +224,7 @@ internal sealed partial class ProxyHealth : IAsyncDisposable
 		lock (_lock)
 		{
 			_states[proxy] = State.Alive;
+			_starvingSince = null;
 			Notify();
 		}
 
@@ -205,6 +255,9 @@ internal sealed partial class ProxyHealth : IAsyncDisposable
 
 	[LoggerMessage(Level = LogLevel.Information, Message = "Site {Site}: {Alive} of {Count} proxies alive.")]
 	private static partial void LogChecked(ILogger logger, string site, int alive, int count);
+
+	[LoggerMessage(Level = LogLevel.Warning, Message = "Site {Site}: no proxy is alive; requests wait up to {Wait} for one to pass a recheck.")]
+	private static partial void LogStarving(ILogger logger, string site, TimeSpan wait);
 
 	[LoggerMessage(Level = LogLevel.Debug, Message = "Proxy {Proxy} of site {Site} is dead; checked again in {Delay}.")]
 	private static partial void LogDead(ILogger logger, Proxy proxy, string site, TimeSpan delay);

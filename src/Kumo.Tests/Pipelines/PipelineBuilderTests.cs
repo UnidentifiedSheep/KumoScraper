@@ -378,7 +378,7 @@ public sealed class PipelineBuilderTests
 		Assert.Throws<ArgumentException>(() => new SiteOptions("shop").CheckProxies("ftp://check.test/"));
 		Assert.Throws<ArgumentException>(() => new SiteOptions("shop").CheckProxies("/relative"));
 		Assert.Contains("CheckProxies(url)", Assert.Throws<ArgumentException>(() => new SiteOptions("shop").CheckProxies<HttpProxyChecker>()).Message, StringComparison.Ordinal);
-		Assert.Throws<ArgumentException>(() => new HttpProxyChecker(new Uri("ftp://check.test/")));
+		Assert.Throws<ArgumentException>(() => new HttpProxyChecker(new Uri("ftp://check.test/"), new SiteHttp(new HttpFetcher(new HttpClient(), new SiteOptions("shop"), TimeProvider.System))));
 	}
 
 	private static string CheckFails(Action<SiteOptions> site)

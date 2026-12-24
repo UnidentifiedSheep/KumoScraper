@@ -13,6 +13,8 @@ public abstract class Rotation<T>(TimeProvider time)
 
 	public int Count => Volatile.Read(ref _items).Length;
 
+	protected TimeProvider Time => time;
+
 	/// <summary>Puts a new list in and forgets who was resting.</summary>
 	protected void Replace(IEnumerable<T> items)
 	{

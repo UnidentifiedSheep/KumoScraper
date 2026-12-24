@@ -51,7 +51,7 @@ internal sealed class AcceptHandler(IKumoStore store, IRawStore raw, TypeRegistr
 		{
 			await tx.AppendAsync(
 					PageJournal.StageOf(types, attempt.Request.Site, attempt.Request.Request.PageType),
-					[PageJournal.Entry(types, _requests, response, rawKey, attempt.Request.Parent)],
+					[PageJournal.Entry(types, _requests, response, rawKey, attempt.Request.Parent, attempt.Proxy)],
 					cancellationToken)
 				.ConfigureAwait(false);
 			await tx.CompleteAsync(attempt.Request.Id, cancellationToken).ConfigureAwait(false);

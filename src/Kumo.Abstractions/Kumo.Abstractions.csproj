@@ -1,6 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <IsPackable>true</IsPackable>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
     <PackageId>KumoScraper.Abstractions</PackageId>
     <Description>Kumo contracts: requests, pages, processors, sinks and storage interfaces.</Description>
   </PropertyGroup>

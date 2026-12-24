@@ -38,7 +38,7 @@ public class ExponentialRetryStrategy(SiteOptions site) : IRetryStrategy
 	{
 		ArgumentNullException.ThrowIfNull(request);
 
-		return request.Attempts >= Site.MaxAttempts ? null : now + Backoff(Site, request.Attempts, verdict.RetryAfter, Jitter());
+		return request.Attempts >= (verdict.MaxAttempts ?? Site.MaxAttempts) ? null : now + Backoff(Site, request.Attempts, verdict.RetryAfter, Jitter());
 	}
 
 	protected virtual DateTimeOffset? AfterBlock(QueuedRequest request, ResponseVerdict verdict, DateTimeOffset now)

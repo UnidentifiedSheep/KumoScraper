@@ -3,6 +3,7 @@ using Kumo.Pipelines;
 
 namespace Kumo.Running;
 
+/// <summary>A cancelled run throws <see cref="OperationCanceledException"/>; its status stays <c>Cancelled</c> in the store.</summary>
 public interface IKumoRunner
 {
 	/// <summary>Starts a new run and returns when everything is fetched and processed.</summary>
@@ -18,6 +19,12 @@ public interface IKumoRunner
 	Task<RunInfo> ResumeAsync(string pipeline, ResumeOptions? options = null, CancellationToken cancellationToken = default);
 
 	Task<RunInfo> ResumeAsync<TDefinition>(ResumeOptions? options = null, CancellationToken cancellationToken = default)
+		where TDefinition : IPipelineDefinition;
+
+	/// <summary>The latest run unless it is completed or failed on records the current types cannot read; else a new run. What <c>RunOnStart</c> does.</summary>
+	Task<RunInfo> RunOrResumeAsync(string pipeline, ResumeOptions? options = null, CancellationToken cancellationToken = default);
+
+	Task<RunInfo> RunOrResumeAsync<TDefinition>(ResumeOptions? options = null, CancellationToken cancellationToken = default)
 		where TDefinition : IPipelineDefinition;
 
 	/// <summary>Completed run over its stored pages, no network; <paramref name="from"/> starts that step and what follows over.</summary>

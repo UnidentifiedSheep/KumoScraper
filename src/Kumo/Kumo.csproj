@@ -1,6 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <IsPackable>true</IsPackable>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
     <PackageId>KumoScraper</PackageId>
     <Description>Targeted web scraping framework: typed pages, processors and resumable pipelines.</Description>
   </PropertyGroup>

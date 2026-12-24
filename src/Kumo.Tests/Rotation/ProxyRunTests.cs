@@ -3,6 +3,7 @@ using System.Net;
 using System.Net.Sockets;
 using Kumo.Abstractions.Http;
 using Kumo.Abstractions.Processing;
+using Kumo.Abstractions.Serialization;
 using Kumo.Abstractions.Storage;
 using Kumo.Fetching;
 using Kumo.Pipelines;
@@ -78,6 +79,9 @@ public sealed class ProxyRunTests : IDisposable
 		Assert.Equal(RunStatus.Completed, run.Status);
 		Assert.Equal(["alive", "alive", "alive", "alive"], sink.Items.Select(t => t.Value));
 		Assert.Contains("GET http://check.test/ HTTP/1.1", alive.Served);
+		var stage = PageJournal.StageOf(provider.GetRequiredService<TypeRegistry>(), "shop", typeof(TitlePage));
+		var pages = await provider.GetRequiredService<IKumoStore>().ReadAsync(run.Id, stage, 0, 10, Partition.All, Token);
+		Assert.All(pages, p => Assert.Equal(alive.Address.GetLeftPart(UriPartial.Authority), PageJournal.Read(p).Proxy));
 	}
 
 	[Fact]
@@ -88,7 +92,7 @@ public sealed class ProxyRunTests : IDisposable
 			_file,
 			$$"""[{ "address": "{{ClosedPort()}}" }, { "address": "{{guarded.Address}}", "user": "u", "password": "wrong" }]""",
 			Token);
-		await using var provider = await BuildAsync(p => p.Site("shop", s => Pages(s.SetProxies(_file).CheckProxies("http://check.test/"), 1)));
+		await using var provider = await BuildAsync(p => p.Site("shop", s => Pages(s.SetProxies(_file).CheckProxies("http://check.test/", o => o.WaitForLive = TimeSpan.Zero), 1)));
 
 		await Assert.ThrowsAsync<NoLiveProxyException>(() => provider.GetRequiredService<IKumoRunner>().RunAsync("test", Token));
 
@@ -102,7 +106,7 @@ public sealed class ProxyRunTests : IDisposable
 		await File.WriteAllTextAsync(_file, $$"""[{ "address": "{{ClosedPort()}}" }]""", Token);
 		await using var provider = await BuildAsync(p => p.Site("shop", s =>
 		{
-			Pages(s.SetProxies(_file).CheckProxies<AliveOnce>(), 2);
+			Pages(s.SetProxies(_file).CheckProxies<AliveOnce>(o => o.WaitForLive = TimeSpan.Zero), 2);
 			s.Workers = 1;
 		}));
 

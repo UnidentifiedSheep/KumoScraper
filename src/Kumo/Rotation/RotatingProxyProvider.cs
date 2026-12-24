@@ -23,7 +23,7 @@ public class RotatingProxyProvider(
 			(ILogger?)logger ?? NullLogger.Instance)
 		: null;
 
-	/// <summary>With checks, until the first proxy is alive; with none alive the run fails.</summary>
+	/// <summary>With checks, until the first proxy is alive; with none alive, after <see cref="ProxyCheckOptions.WaitForLive"/>, the run fails.</summary>
 	public virtual async ValueTask InitializeAsync(CancellationToken cancellationToken)
 	{
 		var proxies = await loader.LoadAsync(new RotationSource(site.Name, site.ProxyFile), cancellationToken).ConfigureAwait(false);
@@ -67,20 +67,35 @@ public class RotatingProxyProvider(
 		GC.SuppressFinalize(this);
 	}
 
-	// Waits only while a check may still bring a proxy in; a dead proxy's next recheck is too far off to wait for.
+	// While a check may still bring a proxy in, waits for it; with none left, for a recheck, up to WaitForLive.
 	private async Task<Proxy> NextAliveAsync(CancellationToken cancellationToken)
 	{
 		var health = _health!;
+		var wait = site.ProxyCheck!.WaitForLive;
 		while (true)
 		{
 			var changed = health.Changed;
 			if (TryNext(health.IsAlive, out var proxy))
 				return proxy;
 
-			if (!health.HasPendingChecks)
+			if (health.HasPendingChecks)
+			{
+				await changed.WaitAsync(cancellationToken).ConfigureAwait(false);
+				continue;
+			}
+
+			var left = wait <= TimeSpan.Zero ? TimeSpan.Zero : health.Starve() + wait - Time.GetUtcNow();
+			if (left <= TimeSpan.Zero)
 				return TryNext(health.IsAlive, out proxy) ? proxy : throw new NoLiveProxyException(site.Name, Count);
 
-			await changed.WaitAsync(cancellationToken).ConfigureAwait(false);
+			try
+			{
+				await changed.WaitAsync(left, Time, cancellationToken).ConfigureAwait(false);
+			}
+			catch (TimeoutException)
+			{
+				// Looked at once more above, then the run fails.
+			}
 		}
 	}
 }

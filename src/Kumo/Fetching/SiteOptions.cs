@@ -10,6 +10,8 @@ public sealed class SiteOptions
 	private readonly List<Type> _classifiers = [];
 	private readonly List<Request> _start = [];
 	private readonly Dictionary<Type, int> _maxRequestsOf = [];
+	private readonly List<Type> _interceptors = [];
+	private readonly List<Func<IServiceProvider, DelegatingHandler>> _httpHandlers = [];
 
 	public SiteOptions(string name)
 	{
@@ -26,6 +28,15 @@ public sealed class SiteOptions
 
 	/// <summary>A request's own headers win.</summary>
 	public IDictionary<string, string> Headers { get; } = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+
+	/// <summary>User-Agent, Accept and Accept-Language as a desktop browser sends them, under every header set elsewhere and a rotated user agent.</summary>
+	public bool BrowserHeaders { get; set; } = true;
+
+	/// <summary>Around each attempt, the first outermost; made for each run from DI like the other parts of a site.</summary>
+	public IReadOnlyList<Type> Interceptors => _interceptors;
+
+	/// <summary>HTTP handlers of the site's client, the first outermost; made by <see cref="IHttpClientFactory"/>, which keeps them across runs.</summary>
+	public IReadOnlyList<Func<IServiceProvider, DelegatingHandler>> HttpHandlers => _httpHandlers;
 
 	public TimeSpan Timeout { get; set; } = TimeSpan.FromSeconds(30);
 
@@ -75,6 +86,19 @@ public sealed class SiteOptions
 
 	/// <summary>How often requests to one host may start through one proxy; a block through a proxy pauses only that proxy there.</summary>
 	public Rate? ProxyRate { get; set; }
+
+	/// <summary>Requests through one proxy at once, to any host; when sites share a proxy, the smallest wins. Workers beyond what the proxies take are not started.</summary>
+	public int? ProxyConcurrency
+	{
+		get;
+		set
+		{
+			if (value is { } concurrency)
+				ArgumentOutOfRangeException.ThrowIfLessThan(concurrency, 1);
+
+			field = value;
+		}
+	}
 
 	/// <summary>At most this many requests in a run, e.g. for a trial run; the rest are dropped. Null: no limit.</summary>
 	public int? MaxRequests
@@ -209,6 +233,24 @@ public sealed class SiteOptions
 	public SiteOptions SetUserAgentProvider<TProvider>() where TProvider : class, IUserAgentProvider
 	{
 		UserAgentProvider = typeof(TProvider);
+		return this;
+	}
+
+	public SiteOptions Intercept<TInterceptor>() where TInterceptor : class, IFetchInterceptor
+	{
+		_interceptors.Add(typeof(TInterceptor));
+		return this;
+	}
+
+	/// <summary>From DI, with these options when its constructor takes them; it lives as long as the factory keeps the handler chain, so it holds no run state.</summary>
+	public SiteOptions AddHttpHandler<THandler>() where THandler : DelegatingHandler
+		=> AddHttpHandler(services => SiteComponents.Create<THandler>(services, this, typeof(THandler)));
+
+	/// <summary>A handler of your own making, e.g. one from a package.</summary>
+	public SiteOptions AddHttpHandler(Func<IServiceProvider, DelegatingHandler> create)
+	{
+		ArgumentNullException.ThrowIfNull(create);
+		_httpHandlers.Add(create);
 		return this;
 	}
 

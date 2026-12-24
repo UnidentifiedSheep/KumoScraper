@@ -7,13 +7,15 @@ public sealed class DomainRateLimiter : IRequestLimiter
 {
 	private readonly SiteOptions _site;
 	private readonly HostThrottles _hosts;
+	private readonly ProxyGates _proxies;
 	private readonly DomainRateLimiterOptions _defaults;
 	private readonly TimeProvider _time;
 
-	internal DomainRateLimiter(SiteOptions site, HostThrottles hosts, DomainRateLimiterOptions defaults, TimeProvider time)
+	internal DomainRateLimiter(SiteOptions site, HostThrottles hosts, DomainRateLimiterOptions defaults, TimeProvider time, ProxyGates? proxies = null)
 	{
 		_site = site;
 		_hosts = hosts;
+		_proxies = proxies ?? new ProxyGates();
 		_defaults = defaults;
 		_time = time;
 	}
@@ -23,18 +25,34 @@ public sealed class DomainRateLimiter : IRequestLimiter
 		ArgumentNullException.ThrowIfNull(context);
 
 		var host = HostOf(request);
-		await host.EnterAsync(cancellationToken).ConfigureAwait(false);
+
+		// The proxy first: it is chosen already, and a place on the host is not held while the proxy is busy.
+		var proxy = ProxyOf(context);
+		if (proxy is not null)
+			await proxy.EnterAsync(cancellationToken).ConfigureAwait(false);
+
+		try
+		{
+			await host.EnterAsync(cancellationToken).ConfigureAwait(false);
+		}
+		catch
+		{
+			proxy?.Exit();
+			throw;
+		}
+
 		try
 		{
 			// A pause may start while we wait, so check again after every wait.
 			while (host.Reserve(_time.GetUtcNow(), context.Proxy?.Address, _site.ProxyRate, Random.Shared.NextDouble()) is { } wait)
 				await Task.Delay(wait, _time, cancellationToken).ConfigureAwait(false);
 
-			return new Release(host);
+			return new Release(host, proxy);
 		}
 		catch
 		{
 			host.Exit();
+			proxy?.Exit();
 			throw;
 		}
 	}
@@ -54,14 +72,27 @@ public sealed class DomainRateLimiter : IRequestLimiter
 		return host;
 	}
 
-	private sealed class Release(HostThrottle host) : IDisposable
+	private ConcurrencyGate? ProxyOf(FetchContext context)
+	{
+		if (context.Proxy is not { } proxy || _site.ProxyConcurrency is not { } limit)
+			return null;
+
+		var gate = _proxies.For(proxy.Address);
+		gate.Tighten(limit);
+		return gate;
+	}
+
+	private sealed class Release(HostThrottle host, ConcurrencyGate? proxy) : IDisposable
 	{
 		private int _released;
 
 		public void Dispose()
 		{
-			if (Interlocked.Exchange(ref _released, 1) == 0)
-				host.Exit();
+			if (Interlocked.Exchange(ref _released, 1) != 0)
+				return;
+
+			host.Exit();
+			proxy?.Exit();
 		}
 	}
 }

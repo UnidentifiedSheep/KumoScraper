@@ -310,11 +310,18 @@ await host.Services.MigrateKumoAsync();
 await host.RunAsync();   // Ctrl+C stops the run; the next start resumes it
 ```
 
+With several pipelines on start, `StopApplicationWhenDone` stops the application once all of them are done.
+A cancelled run throws `OperationCanceledException` and stays `Cancelled` in the store; in your own code
+`runner.RunOrResumeAsync<ShopPipeline>()` does what `RunOnStart` does: it goes on with the latest run unless that
+one is completed (or no longer readable with your types), else starts a new one.
+
 While a run goes on, a progress line is logged every minute (`KumoOptions.ProgressInterval`; zero turns it off):
 
 ```
 Run 7f3a… of shop: 00:02:30; shop 1840 done, 9210 pending, 2 leased, 3 failed; 4.9 rps; items: ProductProcessor 1838, BodyFilesSink<ImagePage> 612 written; failures 3.
 ```
+
+The summary of a resumed or reprocessed run gives the time of this execution and the time since the run began.
 
 Without a host, ask for the runner yourself:
 
@@ -401,11 +408,13 @@ p.Site("shop", s =>
     s.HostRate = Rate.PerSecond(2);        // to one host; jittered ±10% by default, WithJitter(0) for an even pace
     s.HostConcurrency = 2;                 // requests to one host at once
     s.ProxyRate = Rate.PerMinute(20);      // through one proxy to one host; a block then pauses only that proxy
+    s.ProxyConcurrency = 4;                // through one proxy at once, to any host; workers beyond what proxies take are not started
     s.Workers = 4;                         // requests of this site in progress at once (not what a host sees)
     s.MaxRequestsOf<SearchPage>(2);        // a trial run: 2 listing pages and everything under them
     s.MaxRequests = 500;                   // and no more than 500 requests in all; the rest are dropped
     s.Timeout = TimeSpan.FromSeconds(30);
-    s.Headers["Accept-Language"] = "en";
+    s.Headers["Accept-Language"] = "en";   // over the browser set sent by default (User-Agent, Accept, Accept-Language)
+    s.BrowserHeaders = false;              // send only the headers you set
     s.SetProxies("proxies.json");          // [{ "address": "http://1.2.3.4:8080", "user": "u", "password": "p" }]
     s.CheckProxies("https://shop.example/robots.txt");  // dead proxies stay out of the rotation
     s.SetUserAgents("agents.json");        // ["Mozilla/5.0 ...", ...]
@@ -426,8 +435,10 @@ are queued, so a first listing that links 500 more listings fills it with listin
 except 407 and 5xx, which a proxy gives when it cannot get through. A run starts with the first live proxy, the
 rest join as they pass. A proxy that later gives no response is out until it passes a check again; dead ones
 are checked again after 1 minute, then 2, 4… up to 30. When no proxy is alive and no check could still bring
-one in, the run fails with `NoLiveProxyException` — at the start or in the middle. The checks go past the
-host limits, so with the target site as the URL keep `Concurrency` low:
+one in, requests wait up to `WaitForLive` (5 minutes) while the dead ones are checked again every `Recheck`;
+if none comes back, the run fails with `NoLiveProxyException` (logged once) — at the start or in the middle.
+A check goes the way the site's requests go: through its interceptors and HTTP handlers, with its headers and
+user agent. The checks go past the host limits, so with the target site as the URL keep `Concurrency` low:
 
 ```csharp
 s.CheckProxies("https://shop.example/robots.txt", o =>
@@ -435,22 +446,22 @@ s.CheckProxies("https://shop.example/robots.txt", o =>
     o.Timeout = TimeSpan.FromSeconds(10);  // a slower answer counts as dead
     o.Concurrency = 10;                    // checks at once
     o.Recheck = TimeSpan.FromMinutes(1);   // first wait before a dead proxy is checked again
+    o.WaitForLive = TimeSpan.FromMinutes(5);  // with none alive; zero fails the run at once
 });
 ```
 
 Your own check needs no URL. An `IProxyChecker` is made for each run from DI, like the other parts of a site:
-its constructor gets your services and, if it asks, the `SiteOptions`; the timing options above still apply,
-and it is disposed when the run ends. `HttpProxyChecker` can be a part of it:
+its constructor gets your services and, if it asks, the `SiteOptions` and a `SiteHttp`, which sends a request
+the way the site's requests go; the timing options above still apply, and it is disposed when the run ends.
+`HttpProxyChecker` can be a part of it:
 
 ```csharp
-public sealed class NotBannedChecker(IBanList bans) : IProxyChecker, IDisposable
+public sealed class NotBannedChecker(IBanList bans, SiteHttp http) : IProxyChecker
 {
-    private readonly HttpProxyChecker _http = new(new Uri("https://shop.example/robots.txt"));
+    private readonly HttpProxyChecker _http = new(new Uri("https://shop.example/robots.txt"), http);
 
     public async ValueTask<bool> IsAliveAsync(Proxy proxy, CancellationToken ct)
         => !await bans.ContainsAsync(proxy.Address, ct) && await _http.IsAliveAsync(proxy, ct);
-
-    public void Dispose() => _http.Dispose();
 }
 
 s.CheckProxies<NotBannedChecker>(o => o.Concurrency = 4);
@@ -481,6 +492,54 @@ public sealed class CaptchaIsBlock : IResponseClassifier
             : o.Verdict;
 }
 ```
+
+A verdict can give up sooner than the site's `MaxAttempts`, and `o.Attempt` tells which attempt this is
+(blocks do not count):
+
+```csharp
+ResponseVerdict.Retry("country restriction") with { MaxAttempts = 2 }
+```
+
+### Interceptors and HTTP handlers
+
+To sign requests, add a token, answer from a cache or change a request by its `Meta`, wrap the attempts of
+a site in an interceptor. It works over any fetcher, sees the request and the chosen proxy and user agent,
+and may call the rest of the chain again or answer itself. Interceptors are made for each run from DI, the
+first one outermost. The journal keeps the queued request, not the one changed here, so a token in a header
+is not stored:
+
+```csharp
+public sealed class ApiToken(TokenCache tokens) : IFetchInterceptor
+{
+    public async Task<Response> FetchAsync(Request request, FetchContext context, FetchNext proceed, CancellationToken ct)
+    {
+        var response = await proceed(request.WithHeader("Authorization", await tokens.GetAsync(ct)), context, ct);
+        if (response.StatusCode != 401)
+            return response;
+
+        tokens.Reset();
+        return await proceed(request.WithHeader("Authorization", await tokens.GetAsync(ct)), context, ct);
+    }
+}
+
+s.Intercept<ApiToken>();
+```
+
+Plain `DelegatingHandler`s, your own or from a package, go into the site's `HttpClient`, the first one
+outermost. In `request.Options` they find the Kumo request (`KumoHttp.Request`, with its `Meta`), the proxy
+(`KumoHttp.Proxy`) and the site (`KumoHttp.Site`). `IHttpClientFactory` keeps them across runs, so they
+hold no run state:
+
+```csharp
+s.AddHttpHandler<HarRecorder>();                   // from DI
+s.AddHttpHandler(sp => new MyHandler(...));        // made by you
+```
+
+To see what goes out, turn on `Debug` for `Kumo.Fetching.HttpFetcher`: each request is logged after all the
+handlers, with its method, URL, HTTP version, proxy and headers (`Cookie` and `Authorization` masked), and its
+answer with the time it took. `Accept-Encoding: gzip, deflate, br` is added below that by the decompression.
+Each page in the journal keeps the proxy it came through, and a failed or rejected request's reason ends with
+`(via http://host:port)`.
 
 ### Sinks
 

@@ -47,11 +47,11 @@ internal sealed class FetchAttempt(
 			}
 		}
 
-		var verdict = ResponseClassifiers.Run(classifiers, queued.Request, response, error);
+		var verdict = ResponseClassifiers.Run(classifiers, queued.Request, response, error, queued.Attempts);
 		limiter.Report(queued.Request, context, verdict);
 		if (proxy is not null)
 			proxies!.Report(proxy, new FetchOutcome(queued.Request, response, error, verdict));
 
-		await verdicts.HandleAsync(new Attempt(runId, queued, response, verdict, retries, direct), cancellationToken).ConfigureAwait(false);
+		await verdicts.HandleAsync(new Attempt(runId, queued, response, verdict, retries, direct, proxy), cancellationToken).ConfigureAwait(false);
 	}
 }

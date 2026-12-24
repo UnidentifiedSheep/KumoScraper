@@ -43,6 +43,24 @@ public sealed class KumoRunnerTests
 	}
 
 	[Fact]
+	public async Task Run_or_resume_goes_on_with_a_cancelled_run_and_starts_anew_after_a_completed_one()
+	{
+		var http = new FakeHttp().On("https://shop.test/a", Ok("<h1>hello</h1>"));
+		await using var provider = await BuildAsync(http, p => p.Site(Site, s => Configure(s, http).Start<TitlePage>("https://shop.test/a")));
+		var store = provider.GetRequiredService<IKumoStore>();
+		var runner = provider.GetRequiredService<IKumoRunner>();
+		var cancelled = await store.CreateRunAsync("test", Token);
+		await store.SetRunStatusAsync(cancelled.Id, RunStatus.Cancelled, Token);
+
+		var resumed = await runner.RunOrResumeAsync("test", cancellationToken: Token);
+		var fresh = await runner.RunOrResumeAsync("test", cancellationToken: Token);
+
+		Assert.Equal((cancelled.Id, RunStatus.Completed), (resumed.Id, resumed.Status));
+		Assert.NotEqual(cancelled.Id, fresh.Id);
+		Assert.Null(await store.FindUnfinishedRunAsync("test", Token));
+	}
+
+	[Fact]
 	public async Task Site_without_steps_completes_and_journals_its_pages()
 	{
 		var http = new FakeHttp().On("https://shop.test/a", Ok("<h1>hello</h1>"));

@@ -111,6 +111,38 @@ public sealed class ProxyCheckTests
 	}
 
 	[Fact]
+	public async Task With_no_live_proxy_requests_wait_and_dead_ones_are_rechecked_at_once()
+	{
+		_checker.Says(A, true, false).Says(B, false, false, true);
+		await using var provider = Create([A, B], o => o.WaitForLive = TimeSpan.FromMinutes(10));
+		await provider.InitializeAsync(Token);
+		await AdvanceUntilAsync(() => _checker.ChecksOf(B) == 2);
+		var lastCheck = _time.GetUtcNow();
+
+		provider.Report(A, Outcome(response: false, ResponseVerdictKind.Retry));
+		var next = await provider.GetProxyAsync(Get(), Token).AsTask().WaitAsync(TimeSpan.FromSeconds(10), Token);
+
+		Assert.Equal(B, next);
+		Assert.Equal(lastCheck, _time.GetUtcNow());
+		Assert.Equal(3, _checker.ChecksOf(B));
+	}
+
+	[Fact]
+	public async Task With_no_proxy_back_in_time_the_wait_ends_in_failure_after_rechecks_every_minute()
+	{
+		_checker.Says(A, false);
+		await using var provider = Create(A, o => o.WaitForLive = TimeSpan.FromMinutes(3));
+		var started = _time.GetUtcNow();
+
+		var start = provider.InitializeAsync(Token).AsTask();
+		await AdvanceUntilAsync(() => start.IsCompleted);
+
+		await Assert.ThrowsAsync<NoLiveProxyException>(() => start);
+		Assert.InRange(_time.GetUtcNow() - started, TimeSpan.FromMinutes(3), TimeSpan.FromMinutes(3) + Step);
+		Assert.InRange(_checker.ChecksOf(A), 3, 5);
+	}
+
+	[Fact]
 	public async Task A_check_that_takes_too_long_counts_as_dead()
 	{
 		_checker.Hangs(A);
@@ -152,20 +184,40 @@ public sealed class ProxyCheckTests
 	public async Task Http_check_takes_any_answer_but_407_and_5xx(HttpStatusCode status, bool alive)
 	{
 		var http = new FakeHttp().On("https://check.test/", Status(status));
-		using var checker = new HttpProxyChecker(new Uri("https://check.test/"), http);
+		using var client = new HttpClient(http);
+		var site = new SiteOptions("shop");
+		site.Headers["X-Site"] = "shop";
+		var checker = new HttpProxyChecker(new Uri("https://check.test/"), new SiteHttp(new HttpFetcher(client, site, TimeProvider.System), new OneAgent()));
 
 		Assert.Equal(alive, await checker.IsAliveAsync(A, Token));
-		Assert.True(Assert.Single(http.Requests).Headers.ConnectionClose);
+		var sent = Assert.Single(http.Requests);
+		Assert.Equal(("agent", "shop"), (sent.Headers.UserAgent.ToString(), sent.Headers.GetValues("X-Site").Single()));
 	}
 
 	private static TimeSpan Step => TimeSpan.FromSeconds(5);
+
+	private sealed class OneAgent : IUserAgentProvider
+	{
+		public ValueTask InitializeAsync(CancellationToken cancellationToken) => ValueTask.CompletedTask;
+
+		public ValueTask<string> GetUserAgentAsync(Request request, CancellationToken cancellationToken) => ValueTask.FromResult("agent");
+	}
 
 	private RotatingProxyProvider Create(Proxy proxy, Action<ProxyCheckOptions>? configure = null) => Create([proxy], configure);
 
 	private RotatingProxyProvider Create(params Proxy[] proxies) => Create(proxies, null);
 
+	// Failing at once unless a test waits: a fake clock never ends the wait by itself.
 	private RotatingProxyProvider Create(Proxy[] proxies, Action<ProxyCheckOptions>? configure)
-		=> new(new Fixed(proxies), new SiteOptions("shop").CheckProxies<Checker>(configure), _time, _checker);
+		=> new(
+			new Fixed(proxies),
+			new SiteOptions("shop").CheckProxies<Checker>(o =>
+			{
+				o.WaitForLive = TimeSpan.Zero;
+				configure?.Invoke(o);
+			}),
+			_time,
+			_checker);
 
 	private static async Task<IReadOnlyList<Proxy>> NextAsync(RotatingProxyProvider provider, int count)
 	{

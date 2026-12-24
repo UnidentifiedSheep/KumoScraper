@@ -4,11 +4,10 @@ using Microsoft.Extensions.Logging;
 
 namespace Kumo.Running;
 
-/// <summary>Runs the pipelines of <c>RunOnStart</c> with the application; stopping the application cancels them.</summary>
+/// <summary>Runs the pipelines of <c>RunOnStart</c> with the application, all at once; stopping the application cancels them.</summary>
 internal sealed partial class KumoHostedService(
 	RunOnStarts starts,
 	IKumoRunner runner,
-	IKumoStore store,
 	IHostApplicationLifetime lifetime,
 	ILogger<KumoHostedService> logger) : BackgroundService
 {
@@ -28,11 +27,9 @@ internal sealed partial class KumoHostedService(
 	{
 		try
 		{
-			var unfinished = start.ResumeUnfinished ? await FindUnfinishedAsync(start.Pipeline, stoppingToken).ConfigureAwait(false) : null;
-			var run = unfinished is null
-				? await runner.RunAsync(start.Pipeline, stoppingToken).ConfigureAwait(false)
-				: await runner.ResumeAsync(unfinished.Id, new ResumeOptions { ReleaseLeases = start.ReleaseLeases }, stoppingToken)
-					.ConfigureAwait(false);
+			var run = start.ResumeUnfinished
+				? await runner.RunOrResumeAsync(start.Pipeline, new ResumeOptions { ReleaseLeases = start.ReleaseLeases }, stoppingToken).ConfigureAwait(false)
+				: await runner.RunAsync(start.Pipeline, stoppingToken).ConfigureAwait(false);
 
 			LogFinished(logger, start.Pipeline, run.Id, run.Status);
 			return true;
@@ -48,25 +45,6 @@ internal sealed partial class KumoHostedService(
 			return false;
 		}
 	}
-
-	/// <summary>The latest run unless it is completed, or failed on records the current types cannot read.</summary>
-	private async Task<RunInfo?> FindUnfinishedAsync(string pipeline, CancellationToken cancellationToken)
-	{
-		var runs = await store.ListRunsAsync(pipeline, cancellationToken).ConfigureAwait(false);
-		if (runs.Count == 0 || runs[0].Status == RunStatus.Completed)
-			return null;
-
-		if (!runs[0].Incompatible)
-			return runs[0];
-
-		LogIncompatible(logger, pipeline, runs[0].Id);
-		return null;
-	}
-
-	[LoggerMessage(
-		Level = LogLevel.Warning,
-		Message = "Pipeline {Pipeline}: run {RunId} failed on records the current types cannot read; a new run starts. Fix the types and resume it by id to finish it.")]
-	private static partial void LogIncompatible(ILogger logger, string pipeline, Guid runId);
 
 	[LoggerMessage(Level = LogLevel.Information, Message = "Pipeline {Pipeline}: run {RunId} is {Status}.")]
 	private static partial void LogFinished(ILogger logger, string pipeline, Guid runId, RunStatus status);

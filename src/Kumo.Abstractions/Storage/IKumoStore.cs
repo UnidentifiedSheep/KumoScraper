@@ -6,6 +6,7 @@ public interface IKumoStore
 
 	Task<RunInfo?> GetRunAsync(Guid runId, CancellationToken cancellationToken);
 
+	/// <summary>The latest run still <c>Running</c>, e.g. one a dead process left; not a failed or cancelled one (that is <c>RunOrResumeAsync</c>).</summary>
 	Task<RunInfo?> FindUnfinishedRunAsync(string pipeline, CancellationToken cancellationToken);
 
 	/// <summary>Newest first.</summary>

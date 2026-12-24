@@ -14,7 +14,7 @@ public sealed class HttpFetcher(HttpClient client, SiteOptions options, TimeProv
 
 		// Set inside this async method, so it holds for this attempt only.
 		ContextProxy.Current = context.Proxy;
-		using var message = CreateMessage(request, context.UserAgent);
+		using var message = CreateMessage(request, context);
 		using var timeout = new CancellationTokenSource(options.Timeout, time);
 		using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, timeout.Token);
 
@@ -42,15 +42,27 @@ public sealed class HttpFetcher(HttpClient client, SiteOptions options, TimeProv
 		}
 	}
 
-	private HttpRequestMessage CreateMessage(Request request, string? userAgent)
+	// The request's headers win, then the site's, then the rotated user agent, then what a browser sends.
+	private HttpRequestMessage CreateMessage(Request request, FetchContext context)
 	{
 		var message = new HttpRequestMessage(new HttpMethod(request.Method), request.Url);
 		var headers = new Dictionary<string, string>(options.Headers, StringComparer.OrdinalIgnoreCase);
 		foreach (var (name, value) in request.Headers ?? new Dictionary<string, string>())
 			headers[name] = value;
 
-		if (userAgent is not null)
+		if (context.UserAgent is { } userAgent)
 			headers.TryAdd("User-Agent", userAgent);
+
+		if (options.BrowserHeaders)
+		{
+			foreach (var (name, value) in DefaultBrowserHeaders.All)
+				headers.TryAdd(name, value);
+		}
+
+		message.Options.Set(KumoHttp.Request, request);
+		message.Options.Set(KumoHttp.Site, options.Name);
+		if (context.Proxy is { } proxy)
+			message.Options.Set(KumoHttp.Proxy, proxy);
 
 		if (!request.Body.IsEmpty)
 			message.Content = new ReadOnlyMemoryContent(request.Body);

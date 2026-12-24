@@ -14,7 +14,9 @@ using Kumo.Running;
 using Kumo.Sinks;
 using Kumo.Storage.EntityFramework;
 using Kumo.Tests.Fetching;
+using Kumo.Tests.Testing;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using static Kumo.Tests.Fetching.FakeHttp;
 using ItemLinks = Kumo.Tests.Running.RequestsTests.ItemLinks;
 using ItemPage = Kumo.Tests.Running.RequestsTests.ItemPage;
@@ -157,10 +159,11 @@ public sealed class DirectSinkTests : IDisposable
 	}
 
 	[Fact]
-	public async Task Reprocessing_leaves_a_direct_sink_out()
+	public async Task Reprocessing_leaves_a_direct_sink_out_and_says_so()
 	{
 		var recorder = new Recorder();
-		await using var provider = await BuildAsync(shop => shop.SaveTo(recorder, o => o.Direct()));
+		var logs = new LogCollector();
+		await using var provider = await BuildAsync(shop => shop.SaveTo(recorder, o => o.Direct()), services => services.AddLogging(b => b.AddProvider(logs)));
 		var runner = provider.GetRequiredService<IKumoRunner>();
 		var run = await runner.RunAsync("test", Token);
 
@@ -168,6 +171,9 @@ public sealed class DirectSinkTests : IDisposable
 
 		Assert.Equal(RunStatus.Completed, again.Status);
 		Assert.Equal(2, recorder.Pages.Count);
+		Assert.Contains(logs.Entries, e => e.Level == LogLevel.Warning && e.Message.Contains("Direct sink Recorder is left out of reprocessing", StringComparison.Ordinal));
+		Assert.Contains(logs.Messages, m => m.Contains("Recorder 2 written", StringComparison.Ordinal) && !m.Contains("since it began", StringComparison.Ordinal));
+		Assert.Contains(logs.Messages, m => m.Contains("since it began", StringComparison.Ordinal) && m.Contains("Recorder skipped (Direct)", StringComparison.Ordinal));
 		await Assert.ThrowsAsync<ArgumentException>(() => runner.ReprocessAsync(run.Id, nameof(Recorder), Token));
 	}
 

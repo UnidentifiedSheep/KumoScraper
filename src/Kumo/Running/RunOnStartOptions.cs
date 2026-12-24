@@ -12,6 +12,6 @@ public sealed class RunOnStartOptions
 	/// <summary>See <see cref="ResumeOptions.ReleaseLeases"/>.</summary>
 	public bool ReleaseLeases { get; set; }
 
-	/// <summary>Stop the application when every run started on start has finished; a failed run sets exit code 1.</summary>
+	/// <summary>Stop the application once the runs of every <c>RunOnStart</c> pipeline have finished, not this one's alone; a failed run sets exit code 1.</summary>
 	public bool StopApplicationWhenDone { get; set; }
 }

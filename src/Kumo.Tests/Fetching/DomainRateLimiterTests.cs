@@ -1,6 +1,8 @@
 using Kumo.Abstractions.Http;
 using Kumo.Fetching;
 using Kumo.Pages.Html;
+using Kumo.Rotation;
+using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Time.Testing;
 
 namespace Kumo.Tests.Fetching;
@@ -178,8 +180,51 @@ public sealed class DomainRateLimiterTests
 		Assert.Equal(1, SiteFetcherFactory.Workers(site, defaults));
 	}
 
+	[Fact]
+	public async Task Requests_through_one_proxy_are_limited_across_hosts_and_the_smallest_limit_wins()
+	{
+		var gates = new ProxyGates();
+		var defaults = new DomainRateLimiterOptions { MaxConcurrencyPerHost = 10, MinDelay = TimeSpan.Zero };
+		var loose = new DomainRateLimiter(new SiteOptions("shop") { ProxyConcurrency = 3 }, _hosts, defaults, _time, gates);
+		var strict = new DomainRateLimiter(new SiteOptions("cards") { ProxyConcurrency = 1 }, _hosts, defaults, _time, gates);
+		var viaA = new FetchContext(A);
+
+		var first = await loose.AcquireAsync(Get("https://a.test/1"), viaA, Token);
+		var second = strict.AcquireAsync(Get("https://b.test/1"), viaA, Token).AsTask();
+		using var viaB = await loose.AcquireAsync(Get("https://a.test/2"), new FetchContext(B), Token);
+		using var direct = await loose.AcquireAsync(Get("https://a.test/3"), FetchContext.Direct, Token);
+
+		await Task.Delay(20, Token);
+		Assert.False(second.IsCompleted);
+
+		first.Dispose();
+		(await second.WaitAsync(TimeSpan.FromSeconds(5), Token)).Dispose();
+	}
+
+	[Fact]
+	public async Task Workers_stop_at_what_the_proxies_take_at_once()
+	{
+		var site = new SiteOptions("shop") { Workers = 10 };
+		await using var proxies = new RotatingProxyProvider(new Fixed([A, B]), site, _time);
+		await proxies.InitializeAsync(Token);
+		var defaults = new DomainRateLimiterOptions();
+
+		Assert.Equal(10, SiteFetcherFactory.WorkersFor(site, defaults, proxies, NullLogger.Instance));
+
+		site.ProxyConcurrency = 3;
+		Assert.Equal(6, SiteFetcherFactory.WorkersFor(site, defaults, proxies, NullLogger.Instance));
+		Assert.Equal(10, SiteFetcherFactory.WorkersFor(site, defaults, null, NullLogger.Instance));
+		Assert.Throws<ArgumentOutOfRangeException>(() => site.ProxyConcurrency = 0);
+	}
+
 	private DomainRateLimiter Limiter(DomainRateLimiterOptions options, SiteOptions? site = null)
 		=> new(site ?? new SiteOptions("shop"), _hosts, options, _time);
+
+	private sealed class Fixed(Proxy[] proxies) : IProxyLoader<RotatingProxyProvider>
+	{
+		public ValueTask<IReadOnlyList<Proxy>> LoadAsync(RotationSource source, CancellationToken cancellationToken)
+			=> ValueTask.FromResult<IReadOnlyList<Proxy>>(proxies);
+	}
 
 	private async Task AssertWaitsAsync(DomainRateLimiter limiter, Request request, FetchContext context, TimeSpan pause)
 	{
