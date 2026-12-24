@@ -25,12 +25,14 @@ internal sealed partial class RunExecution
 	private readonly RequestLimits _limits;
 	private readonly RunStatistics _statistics;
 	private readonly IReadOnlyDictionary<string, SiteOptions> _sites;
+	private readonly RunOptions? _options;
 
-	public RunExecution(RunServices services, RunStatistics statistics, PipelinePlan plan, RunInfo run, RunMode mode)
+	public RunExecution(RunServices services, RunStatistics statistics, PipelinePlan plan, RunInfo run, RunMode mode, RunOptions? options = null)
 	{
+		_options = options;
 		_statistics = statistics;
 		_sites = plan.Sites.ToDictionary(s => s.Name, StringComparer.Ordinal);
-		_limits = new RequestLimits(services.Store, plan.Sites, services.Logging.CreateLogger<RequestLimits>());
+		_limits = new RequestLimits(services.Store, plan.Sites, services.Logging.CreateLogger<RequestLimits>(), options);
 		_services = services;
 		_plan = plan;
 		_run = run;
@@ -184,7 +186,8 @@ internal sealed partial class RunExecution
 		if (interval <= TimeSpan.Zero || now - progress.LastAt < interval)
 			return;
 
-		progress.Done = await _statistics.LogProgressAsync(_run.Id, _mode, now - progress.StartedAt, now - progress.LastAt, progress.Done).ConfigureAwait(false);
+		var live = _fetchers.ToDictionary(f => f.Site, f => f.TakeLive(), StringComparer.Ordinal);
+		progress.Done = await _statistics.LogProgressAsync(_run.Id, _mode, now - progress.StartedAt, now - progress.LastAt, progress.Done, live).ConfigureAwait(false);
 		progress.LastAt = now;
 	}
 
@@ -250,11 +253,14 @@ internal sealed partial class RunExecution
 	private async Task EnqueueStartAsync(CancellationToken cancellationToken)
 	{
 		// Trimmed before the transaction: trimming reads the store, which waits for an open transaction.
+		// A new run given its own start goes from there alone; a resumed one takes it in besides.
+		var given = _options?.Start ?? [];
 		var starts = new List<(string Site, IReadOnlyList<NewRequest> Requests)>();
 		foreach (var site in _plan.Sites)
 		{
-			var requests = await _limits.TrimAsync(_run.Id, site.Name, [.. site.StartRequests.Select(r => new NewRequest(r))], cancellationToken)
-				.ConfigureAwait(false);
+			var own = given.Count > 0 && !_mode.Continued ? [] : site.StartRequests;
+			var all = own.Concat(given.Where(s => s.Site == site.Name).Select(s => s.Request)).Select(r => new NewRequest(r)).ToList();
+			var requests = await _limits.TrimAsync(_run.Id, site.Name, all, cancellationToken).ConfigureAwait(false);
 			starts.Add((site.Name, requests));
 		}
 

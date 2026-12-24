@@ -318,10 +318,18 @@ one is completed (or no longer readable with your types), else starts a new one.
 While a run goes on, a progress line is logged every minute (`KumoOptions.ProgressInterval`; zero turns it off):
 
 ```
-Run 7f3a… of shop: 00:02:30; shop 1840 done, 9210 pending, 2 leased, 3 failed; 4.9 rps; items: ProductProcessor 1838, BodyFilesSink<ImagePage> 612 written; failures 3.
+Run 7f3a… of shop: 00:02:30; shop 1840 done, 9090 ready, 120 waiting (next in 4m 12s), 2 leased, 3 failed, proxies 7 alive 2 resting 1 dead, shop.example 340 ms; 4.9 rps, at least 31m 05s left; items: ProductProcessor 1838, BodyFilesSink<ImagePage> 612 written; failures 3.
+Run 7f3a… of shop by page type: shop: ListingPage 40 done 0 left, ProductPage 1200 done 2100 left, ImagePage 600 done 7110 left.
+Run 7f3a… of shop reasons: waiting country restriction ×115, failed TimeoutException: No response from … ×3.
 ```
 
-The summary of a resumed or reprocessed run gives the time of this execution and the time since the run began.
+- *ready* are due now, *waiting* wait for a retry or after a block; the time left counts only what is queued now.
+- The proxies and the answer time per host come from the running fetchers; the line by page type appears when
+  a site has more than one, the reasons when there are any.
+- Reasons are told without the proxy and the attempts, so alike ones group.
+
+The summary at the end gives the time of this execution (of a resumed or reprocessed run also the time since it
+began) and the most frequent reasons. `GetStatsAsync` has all of it: `Sites`, `ByPageType`, `Reasons`, `Steps`.
 
 Without a host, ask for the runner yourself:
 
@@ -574,8 +582,13 @@ site.SaveTo(new BodyFilesSink<ImagePage>("output/images", page => $"{page.Meta["
 - The journal keeps what was fetched without the body (URL, status, headers, request), so statistics still
   count the pages; these pages cannot be reprocessed.
 - No other step may read them: a navigator, processor or plain sink on the same pages fails the build.
-- Pages come one by one as they are fetched, so `Batch` and `Waiting` do not apply. `Parallelism(n)` is how
-  many writes go at once (1 by default; `SaveTo<TPage, TSink>` gets a sink per writer); `WithParents(n)` works.
+- Pages come as they are fetched, so `Waiting` does not apply. `Parallelism(n)` is how many writes go at once
+  (1 by default; `SaveTo<TPage, TSink>` gets a sink per writer); `WithParents(n)` works.
+- `Direct().Batch(20)` writes up to 20 pages at once and commits them in one transaction: the fetcher hands a
+  page over and goes on, its request stays leased until the batch is in. A batch waits at most a poll interval
+  for more; the buffer holds `Batch × Parallelism` pages, and when it is full the fetchers wait. A batched
+  sink is the only direct sink of its pages. A failed batch is retried whole (fetched again) or, on a skip,
+  written page by page, so one bad page alone is skipped.
 - Still at-least-once: a request completes only after the write, so after a crash the page is fetched and
   written again. `ItemOrigin` is the site and the request id here, the same after a refetch.
 - A failed write is decided like any sink's (by default retried, then the run stops); a retry fetches the
@@ -613,6 +626,55 @@ role or writes another type cannot go on from its stored position. It also reads
 each journal still to be read with your current types. If anything does not fit, `ResumeAsync` and
 `ReprocessAsync` throw `IncompatibleRunException` with the reasons and touch nothing; `RunOrResumeAsync` and
 `RunOnStart` log them, mark the old run incompatible and start a new one.
+
+### Trial runs, reprocessing and requests of a run
+
+Limits for one launch go on top of the sites' own and are not kept with the run, so a later resume crawls
+everything:
+
+```csharp
+await runner.RunAsync<ShopPipeline>(new RunOptions().Limit<ArticlePage>(1000));
+await runner.RunOrResumeAsync<ShopPipeline>(new ResumeOptions { MaxRequests = 500 });
+
+builder.Services.AddKumo(k => k
+    .AddPipeline<ShopPipeline>()
+    .RunOnStart<ShopPipeline>(o => o.Limit<ArticlePage>(1000)));    // or o.Reprocess(from: "products")
+```
+
+`RunOnStart` takes configuration over what is set in code, from `Kumo:RunOnStart:{pipeline}`, so a trial run or a
+reprocess needs no change of code. Page types go by class name:
+
+```
+dotnet run -- --Kumo:RunOnStart:shop:Limits:ArticlePage=1000
+dotnet run -- --Kumo:RunOnStart:shop:ReprocessFrom=products        # or Reprocess=true; reprocesses the latest completed run
+```
+
+Keys: `ResumeUnfinished`, `ReleaseLeases`, `StopApplicationWhenDone`, `MaxRequests`, `Limits:{PageType}`,
+`Reprocess`, `ReprocessFrom`.
+
+The requests of a run, with the reason of the last failure, and what to do with them:
+
+```csharp
+var rejected = await runner.ListRequestsAsync(runId, RequestStatus.Rejected);            // every site; or one
+await runner.RequeueAsync(runId, RequestStatus.Rejected, r => r.LastError!.Contains("country"));
+await runner.ResumeAsync(runId);                                                        // fetches them again
+
+// a completed run's sinks are done: take the requests into a new run, which starts from them alone
+await runner.RunAsync<ShopPipeline>(new RunOptions().StartWith(rejected));
+```
+
+`RequeueAsync` is not for a completed run (a file sink would be replaced by what comes then alone), nor for one
+going on in the process. A new run from `StartWith` has no parent pages of the old one: a processor that reads
+`page.Parent` gets none for them.
+
+To see what a site turned away, keep the answers with body and headers, up to a number of each page type:
+
+```csharp
+s.KeepRejected(r => r.StatusCode == 404, max: 200);    // rejected, failed and given up on
+
+foreach (var kept in await runner.ListRejectedResponsesAsync(runId, "shop"))
+    Console.WriteLine($"{kept.Response.Url} {kept.Reason} via {kept.Proxy}: {kept.Response.Headers.GetValueOrDefault("x-cache")}");
+```
 
 ### Failures
 

@@ -23,6 +23,9 @@ public interface IKumoTransaction : IAsyncDisposable
 
 	Task RejectAsync(long requestId, string reason, CancellationToken cancellationToken);
 
+	/// <summary>A finished request back to the queue as if new: attempts, blocks, errors and its last error cleared.</summary>
+	Task RestartAsync(long requestId, DateTimeOffset at, CancellationToken cancellationToken);
+
 	Task FailAsync(long requestId, string reason, CancellationToken cancellationToken);
 
 	Task RecordFailureAsync(NewFailure failure, CancellationToken cancellationToken);

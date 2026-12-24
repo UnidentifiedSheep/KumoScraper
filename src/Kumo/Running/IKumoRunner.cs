@@ -12,6 +12,12 @@ public interface IKumoRunner
 	Task<RunInfo> RunAsync<TDefinition>(CancellationToken cancellationToken = default)
 		where TDefinition : IPipelineDefinition;
 
+	/// <summary>With limits for this launch, or from requests of your choosing instead of the sites' start.</summary>
+	Task<RunInfo> RunAsync(string pipeline, RunOptions options, CancellationToken cancellationToken = default);
+
+	Task<RunInfo> RunAsync<TDefinition>(RunOptions options, CancellationToken cancellationToken = default)
+		where TDefinition : IPipelineDefinition;
+
 	/// <summary>Continues a run that is not completed; leases of a dead process are waited out unless released.</summary>
 	/// <exception cref="IncompatibleRunException">A step reads another journal or type than the run stored, or its records no longer read.</exception>
 	Task<RunInfo> ResumeAsync(Guid runId, ResumeOptions? options = null, CancellationToken cancellationToken = default);
@@ -44,4 +50,19 @@ public interface IKumoRunner
 		where TDefinition : IPipelineDefinition;
 
 	Task<RunStats> GetStatsAsync(Guid runId, CancellationToken cancellationToken = default);
+
+	/// <summary>Oldest first, with their <c>LastError</c>; <paramref name="site"/> null: of every site.</summary>
+	Task<IReadOnlyList<QueuedRequest>> ListRequestsAsync(
+		Guid runId,
+		RequestStatus status,
+		string? site = null,
+		int limit = 1000,
+		CancellationToken cancellationToken = default);
+
+	/// <summary>Finished requests back to the queue as if new, then <c>ResumeAsync</c> fetches them; not for a completed run, whose sinks are done (take them into a new run with <see cref="RunOptions.StartWith(IEnumerable{QueuedRequest})"/>).</summary>
+	/// <returns>How many.</returns>
+	Task<int> RequeueAsync(Guid runId, RequestStatus status, Func<QueuedRequest, bool>? which = null, CancellationToken cancellationToken = default);
+
+	/// <summary>Answers the site turned away, with body and headers, oldest first; only those it kept (<c>SiteOptions.KeepRejected</c>).</summary>
+	Task<IReadOnlyList<RejectedResponse>> ListRejectedResponsesAsync(Guid runId, string site, int limit = 100, CancellationToken cancellationToken = default);
 }

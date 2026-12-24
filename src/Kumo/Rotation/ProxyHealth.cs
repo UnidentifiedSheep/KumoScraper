@@ -65,6 +65,8 @@ internal sealed partial class ProxyHealth : IAsyncDisposable
 
 	public bool IsAlive(Proxy proxy) => _states.TryGetValue(proxy, out var state) && state == State.Alive;
 
+	public bool IsDead(Proxy proxy) => _states.TryGetValue(proxy, out var state) && state == State.Dead;
+
 	/// <summary>No proxy is alive and no check can bring one in: dead ones are rechecked at once and then every <see cref="ProxyCheckOptions.Recheck"/>. Returns since when.</summary>
 	public DateTimeOffset Starve()
 	{

@@ -16,14 +16,14 @@ internal sealed class DirectSinks : IAsyncDisposable
 
 	public IEnumerable<ICompletingConsumer> Writers => _sinks.SelectMany(s => s.Writers);
 
-	public static async Task<DirectSinks> CreateAsync(IServiceProvider services, IEnumerable<StepDefinition> steps)
+	public static async Task<DirectSinks> CreateAsync(IServiceProvider services, IEnumerable<StepDefinition> steps, DirectContext context)
 	{
 		var sinks = new List<IDirectSink>();
 		try
 		{
 			foreach (var step in steps.OfType<SinkStep>().Where(s => s.Direct))
 			{
-				var sink = (IDirectSink)Activator.CreateInstance(typeof(DirectSink<>).MakeGenericType(step.Source.Type), step)!;
+				var sink = (IDirectSink)Activator.CreateInstance(typeof(DirectSink<>).MakeGenericType(step.Source.Type), step, context)!;
 				sinks.Add(sink);
 				await sink.AddWritersAsync(services).ConfigureAwait(false);
 			}
@@ -38,6 +38,16 @@ internal sealed class DirectSinks : IAsyncDisposable
 	}
 
 	public bool Takes(Type page) => _sinks.Any(s => s.Step.Source.Type == page);
+
+	/// <summary>Pages of the type go to a buffer and are written and committed in batches; the build lets such a type have one direct sink only.</summary>
+	public bool Batches(Type page) => _sinks.Any(s => s.Step.Source.Type == page && s.Batches);
+
+	/// <summary>The page is the sink's from now on, and so is its request's lease.</summary>
+	public ValueTask HandOverAsync(DirectPage page, CancellationToken cancellationToken)
+		=> _sinks.Single(s => s.Step.Source.Type == page.Page.GetType()).HandOverAsync(page, cancellationToken);
+
+	/// <summary>The batches' flushing, until cancelled.</summary>
+	public Task RunAsync(Guid runId, CancellationToken cancellationToken) => Task.WhenAll(_sinks.Select(s => s.RunAsync(runId, cancellationToken)));
 
 	/// <summary>The deepest that any sink of the page type asks for.</summary>
 	public int ParentDepth(Type page) => _sinks.Where(s => s.Step.Source.Type == page).Max(s => s.Step.ParentDepth);

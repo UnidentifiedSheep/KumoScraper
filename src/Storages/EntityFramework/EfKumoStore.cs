@@ -127,13 +127,71 @@ public sealed class EfKumoStore(
 
 			int Count(RequestStatus status) => counts.GetValueOrDefault(status);
 
+			var now = time.GetUtcNow().UtcTicks;
+			var waiting = await context.Requests
+				.Where(r => r.RunId == runId && r.Site == site && r.Status == RequestStatus.Pending && r.NextAttemptAt > now)
+				.GroupBy(_ => 1)
+				.Select(g => new { Count = g.Count(), Soonest = g.Min(r => r.NextAttemptAt) })
+				.FirstOrDefaultAsync(cancellationToken)
+				.ConfigureAwait(false);
+
 			return new QueueCounts(
 				Count(RequestStatus.Pending),
 				Count(RequestStatus.Leased),
 				Count(RequestStatus.Done),
 				Count(RequestStatus.Rejected),
-				Count(RequestStatus.Failed));
+				Count(RequestStatus.Failed),
+				waiting?.Count ?? 0,
+				waiting is null ? null : Ticks.ToTime(waiting.Soonest));
 		}, cancellationToken);
+
+	public Task<IReadOnlyDictionary<string, QueueCounts>> CountByPageTypeAsync(Guid runId, string site, CancellationToken cancellationToken)
+		=> UseForReadAsync<IReadOnlyDictionary<string, QueueCounts>>(async context =>
+		{
+			var counts = await context.Requests
+				.Where(r => r.RunId == runId && r.Site == site)
+				.GroupBy(r => new { r.PageType, r.Status })
+				.Select(g => new { g.Key.PageType, g.Key.Status, Count = g.Count() })
+				.ToListAsync(cancellationToken)
+				.ConfigureAwait(false);
+
+			return counts
+				.GroupBy(c => c.PageType, StringComparer.Ordinal)
+				.ToDictionary(
+					g => g.Key,
+					g =>
+					{
+						int Count(RequestStatus status) => g.Where(c => c.Status == status).Sum(c => c.Count);
+						return new QueueCounts(
+							Count(RequestStatus.Pending),
+							Count(RequestStatus.Leased),
+							Count(RequestStatus.Done),
+							Count(RequestStatus.Rejected),
+							Count(RequestStatus.Failed));
+					},
+					StringComparer.Ordinal);
+		}, cancellationToken);
+
+	public Task<IReadOnlyList<ReasonCount>> CountReasonsAsync(Guid runId, string site, int limit, CancellationToken cancellationToken)
+	{
+		ArgumentOutOfRangeException.ThrowIfNegativeOrZero(limit);
+
+		return UseForReadAsync<IReadOnlyList<ReasonCount>>(async context =>
+		{
+			var now = time.GetUtcNow().UtcTicks;
+			var counts = await context.Requests
+				.Where(r => r.RunId == runId && r.Site == site && r.LastError != null
+					&& (r.Status == RequestStatus.Rejected || r.Status == RequestStatus.Failed || (r.Status == RequestStatus.Pending && r.NextAttemptAt > now)))
+				.GroupBy(r => new { r.Status, r.LastError })
+				.Select(g => new { g.Key.Status, g.Key.LastError, Count = g.Count() })
+				.OrderByDescending(g => g.Count)
+				.Take(limit)
+				.ToListAsync(cancellationToken)
+				.ConfigureAwait(false);
+
+			return [.. counts.Select(c => new ReasonCount(c.Status, c.LastError!, c.Count))];
+		}, cancellationToken);
+	}
 
 	public Task<IReadOnlyList<QueuedRequest>> ListRequestsAsync(
 		Guid runId,

@@ -114,7 +114,7 @@ public sealed class SiteBuilder
 		_pipeline.Add(new SinkStep(name, source, options.DepthFor(name, source, 0), options.IsDirect || options.StreamsIn(_pipeline), create, ownsSink)
 		{
 			Parallelism = options.Degree,
-			BatchSize = options.IsDirect ? 1 : options.BatchSize ?? SinkStep.DefaultPageBatchSize,
+			BatchSize = options.BatchSize ?? (options.IsDirect ? 1 : SinkStep.DefaultPageBatchSize),
 			Direct = options.IsDirect,
 		});
 		return this;

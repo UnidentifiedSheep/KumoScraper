@@ -52,6 +52,9 @@ public sealed class TypeRegistry
 				$"Type '{type}' is not registered. Use it in the pipeline or register it explicitly.");
 	}
 
+	/// <summary>Null when no type is registered under the name.</summary>
+	public Type? TryResolve(string name) => name is not null && _types.TryGetValue(name, out var type) ? type : null;
+
 	public Type Resolve(string name)
 	{
 		ArgumentException.ThrowIfNullOrWhiteSpace(name);

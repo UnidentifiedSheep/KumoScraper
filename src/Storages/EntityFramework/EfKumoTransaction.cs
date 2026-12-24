@@ -75,6 +75,9 @@ internal sealed class EfKumoTransaction(
 			await Queue.RequeueAsync(context, runId, requestId, at.UtcTicks, reason, cancellationToken).ConfigureAwait(false),
 			requestId);
 
+	public async Task RestartAsync(long requestId, DateTimeOffset at, CancellationToken cancellationToken)
+		=> EnsureUpdated(await Queue.RestartAsync(context, runId, requestId, at.UtcTicks, cancellationToken).ConfigureAwait(false), requestId);
+
 	public Task RejectAsync(long requestId, string reason, CancellationToken cancellationToken)
 		=> FinishAsync(requestId, RequestStatus.Rejected, reason, cancellationToken);
 

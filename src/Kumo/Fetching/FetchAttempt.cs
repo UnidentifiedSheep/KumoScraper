@@ -15,7 +15,8 @@ internal sealed class FetchAttempt(
 	TimeProvider time,
 	IProxyProvider? proxies = null,
 	IUserAgentProvider? agents = null,
-	DirectSinks? direct = null)
+	DirectSinks? direct = null,
+	LatencyMeter? latency = null)
 {
 	public async Task RunAsync(Guid runId, QueuedRequest queued, CancellationToken cancellationToken)
 	{
@@ -37,9 +38,11 @@ internal sealed class FetchAttempt(
 				return;
 			}
 
+			var started = time.GetTimestamp();
 			try
 			{
 				response = await fetcher.FetchAsync(queued.Request, context, cancellationToken).ConfigureAwait(false);
+				latency?.Record(queued.Request.Url.IdnHost, time.GetElapsedTime(started));
 			}
 			catch (Exception e) when (e is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
 			{
@@ -52,6 +55,6 @@ internal sealed class FetchAttempt(
 		if (proxy is not null)
 			proxies!.Report(proxy, new FetchOutcome(queued.Request, response, error, verdict));
 
-		await verdicts.HandleAsync(new Attempt(runId, queued, response, verdict, retries, direct, proxy), cancellationToken).ConfigureAwait(false);
+		await verdicts.HandleAsync(new Attempt(runId, queued, response, verdict, retries, direct, proxy, site), cancellationToken).ConfigureAwait(false);
 	}
 }

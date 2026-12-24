@@ -104,6 +104,23 @@ public sealed class RequestsTests : IDisposable
 	}
 
 	[Fact]
+	public async Task Stats_count_requests_by_page_type()
+	{
+		var http = new FakeHttp()
+			.On("https://shop.test/list/1", Ok(Links(lists: [2], items: ["1", "2"])))
+			.On("https://shop.test/list/2", Ok(Links(lists: [], items: ["3"])));
+		await using var provider = await BuildAsync(p => p
+			.Site("shop", s => Configure(s, http).Start<ListPage>("https://shop.test/list/1"))
+			.Navigate<ListLinks>());
+		var runner = provider.GetRequiredService<IKumoRunner>();
+
+		var run = await runner.RunAsync("test", Token);
+		var byType = (await runner.GetStatsAsync(run.Id, Token)).ByPageType["shop"];
+
+		Assert.Equal((2, 3), (byType[nameof(ListPage)].Done, byType[nameof(ItemPage)].Total));
+	}
+
+	[Fact]
 	public async Task A_request_already_in_a_limit_takes_no_second_place()
 	{
 		var http = new FakeHttp()

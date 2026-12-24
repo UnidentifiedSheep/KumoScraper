@@ -215,12 +215,16 @@ public sealed class PipelineBuilderTests
 	}
 
 	[Fact]
-	public void Direct_is_for_sinks_of_pages_that_take_them_one_by_one()
+	public void Direct_is_for_sinks_of_pages_one_by_one_unless_batched_and_then_alone()
 	{
 		var step = Assert.IsType<SinkStep>(Assert.Single(Build(p => p.Site("shop").SaveTo<TitlePage, TitlePageSink>(o => o.Direct().Parallelism(2))).Steps));
+		var batched = Assert.IsType<SinkStep>(Assert.Single(Build(p => p.Site("shop").SaveTo<TitlePage, TitlePageSink>(o => o.Direct().Batch(5))).Steps));
 
-		Assert.Equal((true, true, 2), (step.Direct, step.Streaming, step.Parallelism));
-		Assert.Throws<ArgumentException>(() => Build(p => p.Site("shop").SaveTo<TitlePage, TitlePageSink>(o => o.Direct().Batch(5))));
+		Assert.Equal((true, true, 2, 1), (step.Direct, step.Streaming, step.Parallelism, step.BatchSize));
+		Assert.Equal(5, batched.BatchSize);
+		Assert.Contains("must be their only direct sink", Assert.Throws<InvalidOperationException>(() => Build(p => p.Site("shop")
+			.SaveTo<TitlePage, TitlePageSink>(o => o.Direct().Batch(5))
+			.SaveTo<TitlePage, TitlePageSink>(o => o.Direct().Named("copy")))).Message, StringComparison.Ordinal);
 		Assert.Throws<ArgumentException>(() => Build(p => p.Site("shop").SaveTo<TitlePage, TitlePageSink>(o => o.Direct().Waiting())));
 		Assert.Throws<ArgumentException>(() => Build(p => p.Site("shop").Navigate<Links>(o => o.Direct())));
 		Assert.Throws<ArgumentException>(() => Build(p => p.Site("shop").Process<TitleProcessor, Title>(o => o.Direct())));

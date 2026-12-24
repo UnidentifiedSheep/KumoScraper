@@ -54,7 +54,8 @@ internal static partial class SiteFetcherFactory
 
 			var chain = new FetchChain(interceptors, fetcher);
 			var proxies = await ProxiesAsync(services, site, new SiteHttp(chain, agents), owned, cancellationToken).ConfigureAwait(false);
-			var sinks = Own(owned, await DirectSinks.CreateAsync(root, direct.Where(s => s.Direct && s.Source.Site == site.Name)).ConfigureAwait(false));
+			var context = new DirectContext(services.GetRequiredService<IKumoStore>(), failures, time, site.PollInterval);
+			var sinks = Own(owned, await DirectSinks.CreateAsync(root, direct.Where(s => s.Direct && s.Source.Site == site.Name), context).ConfigureAwait(false));
 			var classifiers = ResponseClassifiers.Create(services, site);
 			owned.AddRange(classifiers);
 			var retries = Own(owned, SiteComponents.Create<IRetryStrategy>(services, site, site.RetryStrategy));

@@ -35,6 +35,35 @@ public class RotatingProxyProvider(
 		await NextAliveAsync(cancellationToken).ConfigureAwait(false);
 	}
 
+	/// <summary>As things stand now.</summary>
+	public ProxyCounts Counts
+	{
+		get
+		{
+			int alive = 0, resting = 0, dead = 0, checking = 0;
+			foreach (var proxy in Items)
+			{
+				if (_health is { } health && !health.IsAlive(proxy))
+				{
+					if (health.IsDead(proxy))
+						dead++;
+					else
+						checking++;
+				}
+				else if (IsResting(proxy))
+				{
+					resting++;
+				}
+				else
+				{
+					alive++;
+				}
+			}
+
+			return new ProxyCounts(alive, resting, dead, checking);
+		}
+	}
+
 	public virtual async ValueTask<Proxy> GetProxyAsync(Request request, CancellationToken cancellationToken)
 		=> _health is null ? Next() : await NextAliveAsync(cancellationToken).ConfigureAwait(false);
 

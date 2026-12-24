@@ -62,6 +62,11 @@ public sealed class PipelineBuilder
 			if (_steps.Find(s => !s.Direct && s.Source == direct.Source) is { } reader)
 				throw new InvalidOperationException(
 					$"Step '{reader.Name}' reads {direct.Source.Type.Name} of site '{direct.Source.Site}', but those pages go to the direct sink '{direct.Name}' and their bodies are not stored.");
+
+			// A request completes when its batch is committed, which another sink of the pages could not wait for.
+			if (direct is SinkStep { BatchSize: > 1 } && _steps.Find(s => s.Direct && s != direct && s.Source == direct.Source) is { } other)
+				throw new InvalidOperationException(
+					$"Direct sink '{direct.Name}' writes {direct.Source.Type.Name} in batches, so it must be their only direct sink; '{other.Name}' is another.");
 		}
 
 		StageGraph.EnsureNoCycles(Name, _steps);

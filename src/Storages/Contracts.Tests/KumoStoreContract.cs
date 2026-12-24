@@ -21,7 +21,7 @@ public abstract class KumoStoreContract : IAsyncLifetime
 
 	protected abstract ValueTask<IKumoStore> CreateStoreAsync(TimeProvider time, TypeRegistry types);
 
-	public async ValueTask InitializeAsync() => Store = await CreateStoreAsync(Time, TypeRegistry.Create([typeof(TestPage)]));
+	public async ValueTask InitializeAsync() => Store = await CreateStoreAsync(Time, TypeRegistry.Create([typeof(TestPage), typeof(ImagePage)]));
 
 	public virtual ValueTask DisposeAsync()
 	{
@@ -250,6 +250,79 @@ public abstract class KumoStoreContract : IAsyncLifetime
 
 		Assert.Empty(await Store.LeaseAsync(run.Id, "shop", 1, Lease, Token));
 		Assert.Equal(2, second.Attempts);
+	}
+
+	[Fact]
+	public async Task Counts_tell_the_waiting_from_the_ready_and_when_the_next_is_due()
+	{
+		var run = await Store.CreateRunAsync("shop", Token);
+		await Enqueue(run.Id, "shop", Get("https://shop.test/1"), Get("https://shop.test/2"), Get("https://shop.test/3"));
+		var leased = await Store.LeaseAsync(run.Id, "shop", 2, Lease, Token);
+
+		await Do(run.Id, async tx =>
+		{
+			await tx.RetryAsync(leased[0].Id, Time.GetUtcNow().AddMinutes(2), "country restriction", Token);
+			await tx.BlockAsync(leased[1].Id, Time.GetUtcNow().AddMinutes(1), "429", Token);
+		});
+		var counts = await Store.CountAsync(run.Id, "shop", Token);
+
+		Assert.Equal((3, 2, 1), (counts.Pending, counts.Waiting, counts.Ready));
+		Assert.Equal(Time.GetUtcNow().AddMinutes(1), counts.NextAttemptAt);
+		Time.Advance(TimeSpan.FromMinutes(5));
+		Assert.Equal((0, null), ((await Store.CountAsync(run.Id, "shop", Token)).Waiting, (await Store.CountAsync(run.Id, "shop", Token)).NextAttemptAt));
+	}
+
+	[Fact]
+	public async Task Requests_are_counted_by_page_type()
+	{
+		var run = await Store.CreateRunAsync("shop", Token);
+		await Enqueue(run.Id, "shop", Get("https://shop.test/1"), Request.Get<ImagePage>("https://shop.test/1.jpg"), Request.Get<ImagePage>("https://shop.test/2.jpg"));
+		var leased = Assert.Single(await Store.LeaseAsync(run.Id, "shop", 1, Lease, Token));
+		await Do(run.Id, tx => tx.CompleteAsync(leased.Id, Token));
+
+		var counts = await Store.CountByPageTypeAsync(run.Id, "shop", Token);
+
+		var types = TypeRegistry.Create([typeof(TestPage), typeof(ImagePage)]);
+		Assert.Equal((1, 0), (counts[types.NameOf(typeof(TestPage))].Done, counts[types.NameOf(typeof(TestPage))].Pending));
+		Assert.Equal((0, 2), (counts[types.NameOf(typeof(ImagePage))].Done, counts[types.NameOf(typeof(ImagePage))].Pending));
+	}
+
+	[Fact]
+	public async Task Reasons_are_counted_for_rejected_failed_and_waiting_requests_most_first()
+	{
+		var run = await Store.CreateRunAsync("shop", Token);
+		await Enqueue(run.Id, "shop", [.. Enumerable.Range(1, 5).Select(i => Get($"https://shop.test/{i}"))]);
+		var leased = await Store.LeaseAsync(run.Id, "shop", 5, Lease, Token);
+
+		await Do(run.Id, async tx =>
+		{
+			await tx.RejectAsync(leased[0].Id, "404", Token);
+			await tx.RejectAsync(leased[1].Id, "404", Token);
+			await tx.FailAsync(leased[2].Id, "timeout", Token);
+			await tx.RetryAsync(leased[3].Id, Time.GetUtcNow().AddMinutes(1), "country restriction", Token);
+			await tx.CompleteAsync(leased[4].Id, Token);
+		});
+		var reasons = await Store.CountReasonsAsync(run.Id, "shop", 10, Token);
+
+		Assert.Equal(new ReasonCount(RequestStatus.Rejected, "404", 2), reasons[0]);
+		Assert.Equal(
+			[new ReasonCount(RequestStatus.Pending, "country restriction", 1), new ReasonCount(RequestStatus.Failed, "timeout", 1)],
+			reasons.Skip(1).OrderBy(r => r.Reason, StringComparer.Ordinal));
+	}
+
+	[Fact]
+	public async Task A_restarted_request_comes_back_as_new()
+	{
+		var run = await Store.CreateRunAsync("shop", Token);
+		await Enqueue(run.Id, "shop", Get("https://shop.test/1"));
+		var first = Assert.Single(await Store.LeaseAsync(run.Id, "shop", 1, Lease, Token));
+		await Do(run.Id, tx => tx.RejectAsync(first.Id, "404", Token));
+
+		await Do(run.Id, tx => tx.RestartAsync(first.Id, Time.GetUtcNow(), Token));
+
+		var again = Assert.Single(await Store.LeaseAsync(run.Id, "shop", 1, Lease, Token));
+		Assert.Equal((first.Id, 1, 0, null), (again.Id, again.Attempts, again.Errors, again.LastError));
+		await Assert.ThrowsAnyAsync<Exception>(() => Do(run.Id, tx => tx.RestartAsync(again.Id, Time.GetUtcNow(), Token)));
 	}
 
 	[Fact]
@@ -647,4 +720,6 @@ public abstract class KumoStoreContract : IAsyncLifetime
 	private sealed class TestPage : Page;
 
 	private sealed class UnregisteredPage : Page;
+
+	private sealed class ImagePage : Page;
 }

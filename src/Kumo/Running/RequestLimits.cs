@@ -7,11 +7,13 @@ using Microsoft.Extensions.Logging;
 namespace Kumo.Running;
 
 /// <summary>Keeps a site to <see cref="SiteOptions.MaxRequests"/> and its limits per page type in a run; roughly, as workers count at once.</summary>
-internal sealed partial class RequestLimits(IKumoStore store, IEnumerable<SiteOptions> sites, ILogger logger)
+/// <param name="launch">Limits of this launch on top of the sites' own; the smaller wins.</param>
+internal sealed partial class RequestLimits(IKumoStore store, IEnumerable<SiteOptions> sites, ILogger logger, RunOptions? launch = null)
 {
 	private const int ScanLimit = 1_000_000;
 
-	private readonly Dictionary<string, SiteOptions> _sites = sites
+	private readonly Dictionary<string, SiteLimits> _sites = sites
+		.Select(s => SiteLimits.Of(s, launch))
 		.Where(s => s.MaxRequests is not null || s.MaxRequestsByPage.Count > 0)
 		.ToDictionary(s => s.Name, StringComparer.Ordinal);
 
@@ -97,6 +99,23 @@ internal sealed partial class RequestLimits(IKumoStore store, IEnumerable<SiteOp
 			LogReached(logger, site, max);
 		else
 			LogReachedOf(logger, site, max, page.Name);
+	}
+
+	private sealed record SiteLimits(string Name, int? MaxRequests, IReadOnlyDictionary<Type, int> MaxRequestsByPage)
+	{
+		public static SiteLimits Of(SiteOptions site, RunOptions? launch)
+		{
+			var byPage = new Dictionary<Type, int>(site.MaxRequestsByPage);
+			foreach (var (page, max) in launch?.Limits ?? new Dictionary<Type, int>())
+				byPage[page] = byPage.TryGetValue(page, out var own) ? Math.Min(own, max) : max;
+
+			var total = (site.MaxRequests, launch?.MaxRequests) switch
+			{
+				({ } own, { } run) => Math.Min(own, run),
+				var (own, run) => own ?? run,
+			};
+			return new SiteLimits(site.Name, total, byPage);
+		}
 	}
 
 	[LoggerMessage(Level = LogLevel.Information, Message = "Site {Site} reached its {Max} requests for this run; further requests are dropped.")]

@@ -55,7 +55,7 @@ public sealed class StepOptions
 		return this;
 	}
 
-	/// <summary>Sinks only: up to this many items per write and per offset commit; 100 by default.</summary>
+	/// <summary>Sinks only: up to this many items per write and per offset commit; 100 by default, 1 for a direct sink, whose batch waits at most a poll interval.</summary>
 	public StepOptions Batch(int items)
 	{
 		ArgumentOutOfRangeException.ThrowIfLessThan(items, 1);
@@ -107,9 +107,6 @@ public sealed class StepOptions
 
 	internal void EnsureFitsDirect(string step)
 	{
-		if (BatchSize is not null)
-			throw new ArgumentException($"Direct sink '{step}' takes pages one by one; Batch does not apply.");
-
 		if (_streaming == false)
 			throw new ArgumentException($"Direct sink '{step}' takes pages as they are fetched; Waiting does not apply.");
 	}

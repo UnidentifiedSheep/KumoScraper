@@ -1,4 +1,6 @@
+using Kumo.Abstractions.Serialization;
 using Kumo.Abstractions.Storage;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 
@@ -8,11 +10,17 @@ namespace Kumo.Running;
 internal sealed partial class KumoHostedService(
 	RunOnStarts starts,
 	IKumoRunner runner,
+	IKumoStore store,
+	TypeRegistry types,
 	IHostApplicationLifetime lifetime,
-	ILogger<KumoHostedService> logger) : BackgroundService
+	ILogger<KumoHostedService> logger,
+	IConfiguration? configuration = null) : BackgroundService
 {
 	protected override async Task ExecuteAsync(CancellationToken stoppingToken)
 	{
+		foreach (var start in starts.All)
+			RunOnStartConfiguration.Apply(start, configuration, types);
+
 		var succeeded = await Task.WhenAll(starts.All.Select(s => RunAsync(s, stoppingToken))).ConfigureAwait(false);
 		if (stoppingToken.IsCancellationRequested || !starts.All.Any(s => s.StopApplicationWhenDone))
 			return;
@@ -27,9 +35,11 @@ internal sealed partial class KumoHostedService(
 	{
 		try
 		{
-			var run = start.ResumeUnfinished
-				? await runner.RunOrResumeAsync(start.Pipeline, new ResumeOptions { ReleaseLeases = start.ReleaseLeases }, stoppingToken).ConfigureAwait(false)
-				: await runner.RunAsync(start.Pipeline, stoppingToken).ConfigureAwait(false);
+			var run = start.Reprocesses
+				? await ReprocessAsync(start, stoppingToken).ConfigureAwait(false)
+				: start.ResumeUnfinished
+					? await runner.RunOrResumeAsync(start.Pipeline, start.ToLaunch(), stoppingToken).ConfigureAwait(false)
+					: await runner.RunAsync(start.Pipeline, start.ToLaunch(), stoppingToken).ConfigureAwait(false);
 
 			LogFinished(logger, start.Pipeline, run.Id, run.Status);
 			return true;
@@ -44,6 +54,16 @@ internal sealed partial class KumoHostedService(
 			LogFailed(logger, e, start.Pipeline);
 			return false;
 		}
+	}
+
+	private async Task<RunInfo> ReprocessAsync(RunOnStartOptions start, CancellationToken stoppingToken)
+	{
+		var runs = await store.ListRunsAsync(start.Pipeline, stoppingToken).ConfigureAwait(false);
+		var latest = runs.Count > 0 ? runs[0] : throw new InvalidOperationException($"Pipeline '{start.Pipeline}' has no run to reprocess.");
+		if (latest.Status != RunStatus.Completed)
+			throw new InvalidOperationException($"The latest run {latest.Id} of '{start.Pipeline}' is {latest.Status}; reprocessing is for a completed run.");
+
+		return await runner.ReprocessAsync(latest.Id, start.ReprocessFrom, stoppingToken).ConfigureAwait(false);
 	}
 
 	[LoggerMessage(Level = LogLevel.Information, Message = "Pipeline {Pipeline}: run {RunId} is {Status}.")]

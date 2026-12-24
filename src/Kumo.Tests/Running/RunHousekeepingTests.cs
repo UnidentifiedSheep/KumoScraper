@@ -104,10 +104,25 @@ public sealed class RunHousekeepingTests
 		Assert.Equal((null, 1L), (sink.Output, sink.Read));
 		Assert.Equal(1, stats.Failures);
 		Assert.True(stats.Duration > TimeSpan.Zero);
+		var reason = Assert.Single(stats.Reasons);
+		Assert.Equal((Site, RequestStatus.Rejected, 1), (reason.Site, reason.Status, reason.Count));
+		Assert.Contains(logs.Messages, m => m.Contains($"; reasons: rejected {reason.Reason} ×1.", StringComparison.Ordinal));
+		Assert.Equal(3, stats.ByPageType[Site][nameof(TitlePage)].Total);
 		Assert.Contains(logs.Messages, m => m.Contains($"Run {run.Id} of test: Completed", StringComparison.Ordinal)
 			&& m.Contains("requests 2 done, 0 failed, 1 rejected", StringComparison.Ordinal)
 			&& m.Contains("TitleProcessor 1, TitleSink 1 written", StringComparison.Ordinal));
 	}
+
+	[Theory]
+	[InlineData("country restriction (via http://10.0.0.1:8080) (gave up after 2 attempts)", "country restriction")]
+	[InlineData("429 (via http://10.0.0.1:8080) (blocked 50 times)", "429")]
+	[InlineData("System.TimeoutException: No response\n   at Kumo.Fetching.HttpFetcher.FetchAsync()", "System.TimeoutException: No response")]
+	public void Reasons_group_without_the_proxy_the_attempts_and_the_stack(string stored, string told)
+		=> Assert.Equal(told, RunStatistics.Normalize(stored));
+
+	[Fact]
+	public void A_long_reason_is_cut()
+		=> Assert.Equal(new string('x', 99) + "…", RunStatistics.Normalize(new string('x', 300)));
 
 	[Fact]
 	public async Task A_long_run_logs_its_progress()
@@ -128,13 +143,16 @@ public sealed class RunHousekeepingTests
 			services => services.AddLogging(b => b.AddProvider(logs)).AddSingleton(new KumoOptions { PollInterval = Poll, ProgressInterval = Poll * 2 }));
 
 		var run = provider.GetRequiredService<IKumoRunner>().RunAsync("test", Token);
-		while (!logs.Messages.Any(m => m.Contains("rps", StringComparison.Ordinal)))
+		while (!logs.Messages.Any(m => m.Contains($"{Site} 1 done", StringComparison.Ordinal) && m.Contains("rps", StringComparison.Ordinal)))
 			await Task.Delay(10, Token);
 
 		gate.SetResult();
 		await run;
-		Assert.Contains(logs.Messages, m => m.Contains($"{Site} 1 done, 0 pending, 1 leased", StringComparison.Ordinal)
-			&& System.Text.RegularExpressions.Regex.IsMatch(m, @"; \d+\.\d rps;"));
+		Assert.Contains(logs.Messages, m => m.Contains($"{Site} 1 done, 0 ready, 1 leased, 0 failed", StringComparison.Ordinal)
+			&& System.Text.RegularExpressions.Regex.IsMatch(m, @"; \d+\.\d rps(, at least [^;]+ left)?;"));
+
+		// The answer time goes into the first line after the answer, whichever that was.
+		Assert.Contains(logs.Messages, m => System.Text.RegularExpressions.Regex.IsMatch(m, @"shop\.test \d+ ms"));
 	}
 
 	[Fact]

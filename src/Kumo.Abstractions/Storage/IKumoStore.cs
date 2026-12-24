@@ -34,6 +34,12 @@ public interface IKumoStore
 
 	Task<QueueCounts> CountAsync(Guid runId, string site, CancellationToken cancellationToken);
 
+	/// <summary>By the registry name of the page type; <see cref="QueueCounts.Waiting"/> is not split.</summary>
+	Task<IReadOnlyDictionary<string, QueueCounts>> CountByPageTypeAsync(Guid runId, string site, CancellationToken cancellationToken);
+
+	/// <summary>The most frequent last errors of rejected, failed and waiting requests, most first.</summary>
+	Task<IReadOnlyList<ReasonCount>> CountReasonsAsync(Guid runId, string site, int limit, CancellationToken cancellationToken);
+
 	/// <summary>Oldest first.</summary>
 	Task<IReadOnlyList<QueuedRequest>> ListRequestsAsync(
 		Guid runId,

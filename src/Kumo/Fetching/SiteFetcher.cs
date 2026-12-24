@@ -22,6 +22,8 @@ internal sealed partial class SiteFetcher : IAsyncDisposable
 	private readonly ConcurrentDictionary<long, DateTimeOffset> _leased = new();
 	private readonly FailurePolicy _failures;
 	private readonly TimeProvider _time;
+	private readonly IProxyProvider? _proxies;
+	private readonly LatencyMeter _latency = new();
 	private int _failedLeases;
 
 	public SiteFetcher(
@@ -50,12 +52,18 @@ internal sealed partial class SiteFetcher : IAsyncDisposable
 		_time = time;
 		_failures = failures ?? new FailurePolicy(new DefaultKumoExceptionHandler(), store, "", _logger);
 		Direct = direct ?? DirectSinks.None;
-		_attempt = new FetchAttempt(site, fetcher, classifiers, limiter, retries, verdicts, store, time, proxies, agents, Direct);
+		_proxies = proxies;
+		_attempt = new FetchAttempt(site, fetcher, classifiers, limiter, retries, verdicts, store, time, proxies, agents, Direct, _latency);
 		_pool = new WorkerPool<QueuedRequest>(workers ?? site.Workers, site.PollInterval, time);
 	}
 
 	/// <summary>Sinks its pages go straight into; they complete with the run.</summary>
 	public DirectSinks Direct { get; }
+
+	public string Site => _site.Name;
+
+	/// <summary>For the progress line; the latency starts over with each look.</summary>
+	public SiteLive TakeLive() => new((_proxies as Rotation.RotatingProxyProvider)?.Counts, _latency.Take());
 
 	public Task RunUntilIdleAsync(Guid runId, CancellationToken cancellationToken)
 		=> _pool.RunAsync(
@@ -67,12 +75,14 @@ internal sealed partial class SiteFetcher : IAsyncDisposable
 
 	/// <summary>Until cancelled: within a run more requests may come from navigators at any time.</summary>
 	public Task RunAsync(Guid runId, CancellationToken cancellationToken)
-		=> _pool.RunAsync(
-			(count, token) => LeaseAsync(runId, count, token),
-			(request, token) => AttemptAsync(runId, request, token),
-			_ => Task.FromResult(false),
-			LogFailure,
-			cancellationToken);
+		=> Task.WhenAll(
+			_pool.RunAsync(
+				(count, token) => LeaseAsync(runId, count, token),
+				(request, token) => AttemptAsync(runId, request, token),
+				_ => Task.FromResult(false),
+				LogFailure,
+				cancellationToken),
+			Direct.RunAsync(runId, cancellationToken));
 
 	/// <summary>One pass without waiting for more; for tests.</summary>
 	public Task<int> ProcessDueAsync(Guid runId, CancellationToken cancellationToken)

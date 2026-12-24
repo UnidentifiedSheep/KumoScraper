@@ -135,6 +135,68 @@ public sealed class DirectSinkTests : IDisposable
 	}
 
 	[Fact]
+	public async Task Batched_pages_are_written_together_and_committed_with_their_requests()
+	{
+		var batches = new Batches();
+		var http = new FakeHttp().On("https://shop.test/list", Ok("<h1>list</h1>"));
+		for (var item = 1; item <= 6; item++)
+			http.On($"https://shop.test/item/{item}", Ok($"<h1>{item}</h1>"));
+
+		await using var provider = await BuildAsync(
+			shop =>
+			{
+				shop.Options.Workers = 4;
+				shop.SaveTo(batches, o => o.Direct().Batch(3));
+			},
+			http: http,
+			links: false);
+		var runner = provider.GetRequiredService<IKumoRunner>();
+
+		var run = await runner.RunAsync("test", Token);
+
+		Assert.Equal(RunStatus.Completed, run.Status);
+		Assert.Equal(6, batches.Sizes.Sum());
+		Assert.InRange(batches.Sizes.Max(), 2, 3);
+		Assert.All(await ItemEntriesAsync(provider, run.Id), e => Assert.Null(PageJournal.Read(e).RawKey));
+		Assert.Equal(7, (await provider.GetRequiredService<IKumoStore>().CountAsync(run.Id, Site, Token)).Done);
+		Assert.Equal("Batches 6 written", Assert.Single((await runner.GetStatsAsync(run.Id, Token)).Steps, s => s.Role == StageRole.Sink).Line);
+	}
+
+	[Fact]
+	public async Task A_failed_batch_is_split_so_one_bad_page_alone_is_skipped()
+	{
+		var recorder = new Recorder(failAlways: "A1");
+		await using var provider = await BuildAsync(
+			shop => shop.SaveTo(recorder, o => o.Direct().Batch(2)),
+			services => services.AddSingleton<IKumoExceptionHandler>(new SkipAll()));
+		var store = provider.GetRequiredService<IKumoStore>();
+
+		var run = await provider.GetRequiredService<IKumoRunner>().RunAsync("test", Token);
+
+		Assert.Equal(RunStatus.Completed, run.Status);
+		Assert.Contains("B2", recorder.Pages.Select(p => p.Sku));
+		var failed = Assert.Single(await store.ListRequestsAsync(run.Id, Site, RequestStatus.Failed, 10, Token));
+		Assert.Equal("A1", failed.Request.Meta!["sku"]);
+		var failure = Assert.Single(await store.ListFailuresAsync(run.Id, 10, Token));
+		Assert.Equal((FailureKind.Entry, FailureAction.Skip, nameof(Recorder), failed.Id), (failure.Kind, failure.Action, failure.Stage, failure.RequestId));
+	}
+
+	[Fact]
+	public async Task A_batch_retried_is_fetched_again()
+	{
+		var http = Shop();
+		var recorder = new Recorder(failFirst: "A1");
+		await using var provider = await BuildAsync(shop => shop.SaveTo(recorder, o => o.Direct().Batch(2)), http: http);
+
+		var run = await provider.GetRequiredService<IKumoRunner>().RunAsync("test", Token);
+
+		Assert.Equal(RunStatus.Completed, run.Status);
+		Assert.Equal(["A1", "B2"], recorder.Pages.Select(p => p.Sku).Distinct().Order(StringComparer.Ordinal));
+		Assert.Equal(2, http.Requests.Count(r => r.RequestUri!.AbsolutePath == "/item/1"));
+		Assert.Empty(await provider.GetRequiredService<IKumoStore>().ListFailuresAsync(run.Id, 10, Token));
+	}
+
+	[Fact]
 	public async Task Writes_go_at_most_parallelism_at_once_each_writer_with_a_sink_of_its_own()
 	{
 		var gauge = new Gauge();
@@ -281,6 +343,22 @@ public sealed class DirectSinkTests : IDisposable
 			_pages.Enqueue((sku, item.Parent?.Url.ToString(), origin));
 			return ValueTask.CompletedTask;
 		}
+	}
+
+	private sealed class Batches : ISink<ItemPage>
+	{
+		private readonly ConcurrentQueue<int> _sizes = new();
+
+		public IReadOnlyList<int> Sizes => [.. _sizes];
+
+		public ValueTask WriteAsync(IReadOnlyList<SinkItem<ItemPage>> batch, CancellationToken cancellationToken)
+		{
+			Assert.All(batch, i => Assert.False(i.Item.Body.IsEmpty));
+			_sizes.Enqueue(batch.Count);
+			return ValueTask.CompletedTask;
+		}
+
+		public ValueTask CompleteAsync(SinkCompletion completion, CancellationToken cancellationToken) => ValueTask.CompletedTask;
 	}
 
 	public sealed class Gauge

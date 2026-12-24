@@ -142,6 +142,20 @@ internal static class Queue
 				.SetProperty(r => r.Errors, r => r.Errors + 1),
 			cancellationToken);
 
+	public static Task<int> RestartAsync(KumoDbContext context, Guid runId, long requestId, long at, CancellationToken cancellationToken)
+		=> context.Requests
+			.Where(r => r.Id == requestId && r.RunId == runId && r.Status != RequestStatus.Leased)
+			.ExecuteUpdateAsync(
+				s => s
+					.SetProperty(r => r.Status, RequestStatus.Pending)
+					.SetProperty(r => r.NextAttemptAt, at)
+					.SetProperty(r => r.LeasedUntil, (long?)null)
+					.SetProperty(r => r.LastError, (string?)null)
+					.SetProperty(r => r.Attempts, 0)
+					.SetProperty(r => r.Blocks, 0)
+					.SetProperty(r => r.Errors, 0),
+				cancellationToken);
+
 	private static IQueryable<RequestEntity> Active(KumoDbContext context, Guid runId, long requestId)
 		=> context.Requests.Where(r => r.Id == requestId
 			&& r.RunId == runId

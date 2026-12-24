@@ -15,6 +15,10 @@ public abstract class Rotation<T>(TimeProvider time)
 
 	protected TimeProvider Time => time;
 
+	protected IReadOnlyList<T> Items => Volatile.Read(ref _items);
+
+	protected bool IsResting(T item) => _resting.TryGetValue(item, out var until) && until > time.GetUtcNow();
+
 	/// <summary>Puts a new list in and forgets who was resting.</summary>
 	protected void Replace(IEnumerable<T> items)
 	{

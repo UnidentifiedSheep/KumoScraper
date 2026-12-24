@@ -81,6 +81,26 @@ public sealed class KumoHostedServiceTests : IDisposable
 	}
 
 	[Fact]
+	public async Task A_start_may_reprocess_the_latest_completed_run_instead_of_running()
+	{
+		var http = new FakeHttp().On("https://shop.test/a", Ok("<h1>a</h1>"));
+		var sink = new TitleSink();
+		using (var host = await BuildAsync(http, sink, o => o.StopApplicationWhenDone = true))
+			await RunUntilStoppedAsync(host);
+
+		using (var host = await BuildAsync(http, sink, o => o.Reprocess("titles").StopApplicationWhenDone = true))
+		{
+			await RunUntilStoppedAsync(host);
+
+			var runs = await host.Services.GetRequiredService<IKumoStore>().ListRunsAsync("test", Token);
+			Assert.Equal(RunStatus.Completed, Assert.Single(runs).Status);
+		}
+
+		Assert.Equal([new Title("a"), new Title("a")], sink.Items);
+		Assert.Equal(1, http.CallsTo("https://shop.test/a"));
+	}
+
+	[Fact]
 	public async Task Stopped_host_cancels_the_run_and_the_next_start_resumes_it()
 	{
 		var gate = new TaskCompletionSource();

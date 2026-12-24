@@ -10,7 +10,18 @@ public sealed record RunStats(
 	TimeSpan Duration,
 	IReadOnlyDictionary<string, QueueCounts> Sites,
 	IReadOnlyList<StepStats> Steps,
-	int Failures);
+	int Failures)
+{
+	/// <summary>By site, then by page type (its class name; the registry name where two share one).</summary>
+	public IReadOnlyDictionary<string, IReadOnlyDictionary<string, QueueCounts>> ByPageType { get; init; }
+		= new Dictionary<string, IReadOnlyDictionary<string, QueueCounts>>();
+
+	/// <summary>The most frequent reasons of rejected, failed and waiting requests, most first; told without the proxy or the attempts.</summary>
+	public IReadOnlyList<SiteReason> Reasons { get; init; } = [];
+}
+
+/// <param name="Status">Rejected or Failed; Pending for requests waiting for a retry.</param>
+public sealed record SiteReason(string Site, RequestStatus Status, string Reason, int Count);
 
 /// <param name="Output">Items in the step's journal; only processors have one.</param>
 /// <param name="Skipped">Entries the step skipped.</param>

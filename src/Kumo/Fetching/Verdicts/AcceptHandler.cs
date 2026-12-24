@@ -18,9 +18,15 @@ internal sealed class AcceptHandler(IKumoStore store, IRawStore raw, TypeRegistr
 		var response = attempt.Response
 			?? throw new InvalidOperationException($"Request {attempt.Request.Id} was accepted without a response.");
 
-		if (attempt.Direct is { } direct && direct.Takes(attempt.Request.Request.PageType))
+		if (attempt.Direct is { } direct && direct.Batches(attempt.Request.Request.PageType))
 		{
-			await WriteDirectAsync(attempt, direct, response, cancellationToken).ConfigureAwait(false);
+			await HandOverAsync(attempt, direct, response, cancellationToken).ConfigureAwait(false);
+			return;
+		}
+
+		if (attempt.Direct is { } single && single.Takes(attempt.Request.Request.PageType))
+		{
+			await WriteDirectAsync(attempt, single, response, cancellationToken).ConfigureAwait(false);
 
 			// Once in the sinks, a stop must not cancel the commit: the page would only be fetched and written again.
 			await CommitAsync(attempt, response, null, CancellationToken.None).ConfigureAwait(false);
@@ -32,8 +38,30 @@ internal sealed class AcceptHandler(IKumoStore store, IRawStore raw, TypeRegistr
 		await CommitAsync(attempt, response, rawKey, cancellationToken).ConfigureAwait(false);
 	}
 
-	// The request, not a journal entry, is what comes again after a crash, so it gives the origin.
 	private async Task WriteDirectAsync(Attempt attempt, DirectSinks direct, Response response, CancellationToken cancellationToken)
+	{
+		using var page = await PageAsync(attempt, direct, response, cancellationToken).ConfigureAwait(false);
+		await direct.WriteAsync(page, Origin(attempt), cancellationToken).ConfigureAwait(false);
+	}
+
+	// Handed over, the request stays leased until its batch is committed; this attempt is done.
+	private async Task HandOverAsync(Attempt attempt, DirectSinks direct, Response response, CancellationToken cancellationToken)
+	{
+		var page = await PageAsync(attempt, direct, response, cancellationToken).ConfigureAwait(false);
+		try
+		{
+			var stage = PageJournal.StageOf(types, attempt.Request.Site, attempt.Request.Request.PageType);
+			var entry = PageJournal.Entry(types, _requests, response, null, attempt.Request.Parent, attempt.Proxy, attempt.Request.Depth);
+			await direct.HandOverAsync(new DirectPage(page, Origin(attempt), attempt.Request, stage, entry), cancellationToken).ConfigureAwait(false);
+		}
+		catch
+		{
+			page.Dispose();
+			throw;
+		}
+	}
+
+	private async Task<Page> PageAsync(Attempt attempt, DirectSinks direct, Response response, CancellationToken cancellationToken)
 	{
 		var type = attempt.Request.Request.PageType;
 		var depth = direct.ParentDepth(type);
@@ -41,10 +69,11 @@ internal sealed class AcceptHandler(IKumoStore store, IRawStore raw, TypeRegistr
 			? await _pages.LoadAsync(attempt.RunId, reference, depth - 1, cancellationToken).ConfigureAwait(false)
 			: null;
 
-		using var page = Page.Create(type, response, parent, ownsParent: true);
-		await direct.WriteAsync(page, new ItemOrigin(attempt.RunId, attempt.Request.Site, attempt.Request.Id), cancellationToken)
-			.ConfigureAwait(false);
+		return Page.Create(type, response, parent, ownsParent: true);
 	}
+
+	// The request, not a journal entry, is what comes again after a crash, so it gives the origin.
+	private static ItemOrigin Origin(Attempt attempt) => new(attempt.RunId, attempt.Request.Site, attempt.Request.Id);
 
 	private Task CommitAsync(Attempt attempt, Response response, string? rawKey, CancellationToken cancellationToken)
 		=> store.RunAsync(attempt.RunId, async tx =>

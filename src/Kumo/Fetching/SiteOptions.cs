@@ -257,6 +257,17 @@ public sealed class SiteOptions
 		return this;
 	}
 
+	internal (Func<Response, bool> Which, int Max)? KeptRejected { get; private set; }
+
+	/// <summary>Answers turned away (rejected, failed, given up on) are kept with body and headers in a journal of their own, up to <paramref name="max"/> of each page type per run.</summary>
+	/// <param name="which">Null: every one.</param>
+	public SiteOptions KeepRejected(Func<Response, bool>? which = null, int max = 100)
+	{
+		ArgumentOutOfRangeException.ThrowIfLessThan(max, 1);
+		KeptRejected = (which ?? (_ => true), max);
+		return this;
+	}
+
 	/// <summary>A chain of your own replaces the default: put <see cref="DefaultResponseClassifier"/> first to keep its table.</summary>
 	public SiteOptions UseClassifier<TClassifier>() where TClassifier : class, IResponseClassifier
 	{
