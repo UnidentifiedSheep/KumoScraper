@@ -14,4 +14,5 @@ public sealed record QueuedRequest(
 	DateTimeOffset NextAttemptAt,
 	DateTimeOffset? LeasedUntil,
 	EntryRef? Parent,
-	string? LastError);
+	string? LastError,
+	int Depth = 0);

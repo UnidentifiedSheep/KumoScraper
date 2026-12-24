@@ -46,6 +46,9 @@ public sealed class SiteOptions
 	/// <summary>Blocks do not count.</summary>
 	public int MaxAttempts { get; set; } = 5;
 
+	/// <summary>Taken for requests as they are queued, so a change applies to those queued after it.</summary>
+	public QueueOrder QueueOrder { get; set; } = QueueOrder.ChildrenFirst;
+
 	public int MaxBlocked { get; set; } = 50;
 
 	public long MaxBodyBytes { get; set; } = 32 * 1024 * 1024;

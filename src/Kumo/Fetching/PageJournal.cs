@@ -21,7 +21,8 @@ public static class PageJournal
 		Response response,
 		string? rawKey,
 		EntryRef? parent,
-		Proxy? proxy = null)
+		Proxy? proxy = null,
+		int depth = 0)
 	{
 		ArgumentNullException.ThrowIfNull(types);
 		ArgumentNullException.ThrowIfNull(requests);
@@ -34,7 +35,8 @@ public static class PageJournal
 			response.FetchedAt,
 			rawKey,
 			requests.Serialize(response.Request),
-			proxy is null ? null : KumoHttp.Describe(proxy));
+			proxy is null ? null : KumoHttp.Describe(proxy),
+			depth);
 
 		return new NewJournalEntry(
 			types.NameOf(response.Request.PageType),

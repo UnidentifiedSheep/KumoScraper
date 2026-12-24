@@ -129,6 +129,33 @@ public abstract class KumoStoreContract : IAsyncLifetime
 	}
 
 	[Fact]
+	public async Task Lease_takes_the_deepest_after_the_priority()
+	{
+		var run = await Store.CreateRunAsync("shop", Token);
+		await using (var tx = await Store.BeginAsync(run.Id, Token))
+		{
+			await tx.EnqueueAsync(
+				"shop",
+				[
+					new NewRequest(Get("https://shop.test/list")),
+					new NewRequest(Get("https://shop.test/card"), Depth: 1),
+					new NewRequest(Get("https://shop.test/image"), Depth: 2),
+					new NewRequest(Get("https://shop.test/urgent") with { Priority = 1 }),
+					new NewRequest(Get("https://shop.test/other-image"), Depth: 2),
+				],
+				Token);
+			await tx.CommitAsync(Token);
+		}
+
+		var leased = await Store.LeaseAsync(run.Id, "shop", 5, Lease, Token);
+
+		Assert.Equal(
+			["https://shop.test/urgent", "https://shop.test/image", "https://shop.test/other-image", "https://shop.test/card", "https://shop.test/list"],
+			leased.Select(r => r.Request.Url.ToString()));
+		Assert.Equal([0, 2, 2, 1, 0], leased.Select(r => r.Depth));
+	}
+
+	[Fact]
 	public async Task Leased_requests_are_not_leased_again_until_the_lease_expires()
 	{
 		var run = await Store.CreateRunAsync("shop", Token);
@@ -534,6 +561,23 @@ public abstract class KumoStoreContract : IAsyncLifetime
 
 		await Do(run.Id, tx => tx.ChangeRunStatusAsync(RunStatus.Failed, RunStatus.Running, Token));
 		Assert.False((await Store.GetRunAsync(run.Id, Token))!.Incompatible);
+	}
+
+	[Fact]
+	public async Task A_run_keeps_its_definition_until_a_transaction_replaces_it()
+	{
+		var plain = await Store.CreateRunAsync("shop", Token);
+		var run = await Store.CreateRunAsync("shop", """{"steps":["a"]}""", Token);
+
+		await using (var tx = await Store.BeginAsync(run.Id, Token))
+		{
+			await tx.SetDefinitionAsync("""{"steps":["a","b"]}""", Token);
+			await tx.CommitAsync(Token);
+		}
+
+		Assert.Null((await Store.GetRunAsync(plain.Id, Token))!.Definition);
+		Assert.Equal("""{"steps":["a","b"]}""", (await Store.GetRunAsync(run.Id, Token))!.Definition);
+		Assert.Equal("""{"steps":["a"]}""", run.Definition);
 	}
 
 	[Fact]

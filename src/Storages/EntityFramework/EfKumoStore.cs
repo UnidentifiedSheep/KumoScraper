@@ -13,9 +13,9 @@ public sealed class EfKumoStore(
 {
 	private readonly RequestSerializer _requests = new(types);
 
-	public Task<RunInfo> CreateRunAsync(string pipeline, CancellationToken cancellationToken)
+	public Task<RunInfo> CreateRunAsync(string pipeline, string? definition, CancellationToken cancellationToken)
 	{
-		var run = new RunEntity(pipeline, time.GetUtcNow());
+		var run = new RunEntity(pipeline, time.GetUtcNow(), definition);
 
 		return UseForWriteAsync(async context =>
 		{
@@ -265,7 +265,7 @@ public sealed class EfKumoStore(
 		{
 			context = await contexts.CreateDbContextAsync(cancellationToken).ConfigureAwait(false);
 			var transaction = await context.Database.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
-			return new EfKumoTransaction(access, context, transaction, runId, _requests, time);
+			return new EfKumoTransaction(access, context, transaction, runId, _requests, types, time);
 		}
 		catch
 		{

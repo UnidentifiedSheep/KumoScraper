@@ -13,6 +13,7 @@ internal sealed class EfKumoTransaction(
 	IDbContextTransaction transaction,
 	Guid runId,
 	RequestSerializer serializer,
+	TypeRegistry types,
 	TimeProvider time) : IKumoTransaction
 {
 	private bool _isCommitted;
@@ -34,7 +35,9 @@ internal sealed class EfKumoTransaction(
 				RequestFingerprint.Compute(r.Request),
 				r.Request.Priority,
 				now,
-				r.Parent))
+				r.Parent,
+				r.Depth,
+				types.NameOf(r.Request.PageType)))
 			.ToList();
 
 		foreach (var entity in entities)
@@ -103,6 +106,16 @@ internal sealed class EfKumoTransaction(
 		await context.StageItems.Where(i => i.RunId == runId && i.Stage == stepName).ExecuteDeleteAsync(cancellationToken).ConfigureAwait(false);
 		await context.StageOffsets.Where(o => o.RunId == runId && o.Consumer == stepName).ExecuteDeleteAsync(cancellationToken).ConfigureAwait(false);
 		await context.Failures.Where(f => f.RunId == runId && f.Stage == stepName).ExecuteDeleteAsync(cancellationToken).ConfigureAwait(false);
+	}
+
+	public async Task SetDefinitionAsync(string definition, CancellationToken cancellationToken)
+	{
+		ArgumentException.ThrowIfNullOrWhiteSpace(definition);
+
+		await context.Runs
+			.Where(r => r.Id == runId)
+			.ExecuteUpdateAsync(s => s.SetProperty(r => r.Definition, definition), cancellationToken)
+			.ConfigureAwait(false);
 	}
 
 	public Task CommitOffsetAsync(string consumer, int partition, long seq, CancellationToken cancellationToken)

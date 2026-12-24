@@ -35,5 +35,8 @@ public interface IKumoTransaction : IAsyncDisposable
 
 	Task CommitOffsetAsync(string consumer, int partition, long seq, CancellationToken cancellationToken);
 
+	/// <summary>The pipeline as the run goes on with it; see <see cref="RunInfo.Definition"/>.</summary>
+	Task SetDefinitionAsync(string definition, CancellationToken cancellationToken);
+
 	Task CommitAsync(CancellationToken cancellationToken);
 }

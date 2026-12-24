@@ -15,13 +15,14 @@ internal sealed partial class KumoRunner(
 	ILogger<KumoRunner>? logger = null) : IKumoRunner
 {
 	private readonly ILogger _logger = logger ?? NullLogger<KumoRunner>.Instance;
+	private readonly RunCompatibility _compatibility = new(services.Store, services.Types);
 
 	private IKumoStore Store => services.Store;
 
 	public async Task<RunInfo> RunAsync(string pipeline, CancellationToken cancellationToken = default)
 	{
 		var plan = pipelines.Get(pipeline);
-		var run = await Store.CreateRunAsync(plan.Name, cancellationToken).ConfigureAwait(false);
+		var run = await Store.CreateRunAsync(plan.Name, RunDefinition.Of(plan, services.Types), cancellationToken).ConfigureAwait(false);
 		claims.Claim(run.Id);
 		return await ExecuteAsync(plan, run, RunMode.Online, cancellationToken).ConfigureAwait(false);
 	}
@@ -55,10 +56,20 @@ internal sealed partial class KumoRunner(
 		if (runs.Count == 0 || runs[0].Status == RunStatus.Completed)
 			return await RunAsync(plan.Name, cancellationToken).ConfigureAwait(false);
 
-		if (!runs[0].Incompatible)
-			return await ResumeAsync(runs[0], options ?? new ResumeOptions(), cancellationToken).ConfigureAwait(false);
+		var latest = runs[0];
+		if (latest.Incompatible)
+		{
+			LogIncompatible(_logger, plan.Name, latest.Id);
+			return await RunAsync(plan.Name, cancellationToken).ConfigureAwait(false);
+		}
 
-		LogIncompatible(_logger, plan.Name, runs[0].Id);
+		var problems = await _compatibility.CheckAsync(plan, latest, RunMode.Online, [], cancellationToken).ConfigureAwait(false);
+		if (problems.Count == 0)
+			return await ContinueAsync(plan, latest, options ?? new ResumeOptions(), cancellationToken).ConfigureAwait(false);
+
+		// Marked, so the next start does not look again; resuming it by id clears the mark.
+		await Store.MarkIncompatibleAsync(latest.Id, cancellationToken).ConfigureAwait(false);
+		LogCannotContinue(_logger, plan.Name, latest.Id, string.Join("; ", problems));
 		return await RunAsync(plan.Name, cancellationToken).ConfigureAwait(false);
 	}
 
@@ -75,6 +86,11 @@ internal sealed partial class KumoRunner(
 
 		var plan = pipelines.Get(run.Pipeline);
 		var reset = from is null ? [] : plan.StepsFrom(from);
+		var problems = await _compatibility.CheckAsync(plan, run, RunMode.Reprocessing, [.. reset.Select(s => s.Name)], cancellationToken)
+			.ConfigureAwait(false);
+		if (problems.Count > 0)
+			throw new IncompatibleRunException(run.Id, problems);
+
 		await claims.ClaimAsync(
 				run,
 				RunStatus.Completed,
@@ -82,6 +98,8 @@ internal sealed partial class KumoRunner(
 				{
 					foreach (var step in reset)
 						await tx.ResetStepAsync(step.Name, cancellationToken).ConfigureAwait(false);
+
+					await tx.SetDefinitionAsync(RunDefinition.Of(plan, services.Types), cancellationToken).ConfigureAwait(false);
 				},
 				cancellationToken)
 			.ConfigureAwait(false);
@@ -110,7 +128,18 @@ internal sealed partial class KumoRunner(
 			throw new InvalidOperationException($"Run {run.Id} is completed; nothing to resume.");
 
 		var plan = pipelines.Get(run.Pipeline);
-		await claims.ClaimAsync(run, run.Status, _ => Task.CompletedTask, cancellationToken).ConfigureAwait(false);
+		var problems = await _compatibility.CheckAsync(plan, run, RunMode.Online, [], cancellationToken).ConfigureAwait(false);
+		if (problems.Count > 0)
+			throw new IncompatibleRunException(run.Id, problems);
+
+		return await ContinueAsync(plan, run, options, cancellationToken).ConfigureAwait(false);
+	}
+
+	// From now on the run goes on with this pipeline: the next resume is checked against it.
+	private async Task<RunInfo> ContinueAsync(PipelinePlan plan, RunInfo run, ResumeOptions options, CancellationToken cancellationToken)
+	{
+		var definition = RunDefinition.Of(plan, services.Types);
+		await claims.ClaimAsync(run, run.Status, tx => tx.SetDefinitionAsync(definition, cancellationToken), cancellationToken).ConfigureAwait(false);
 		return await ExecuteAsync(plan, run, RunMode.Online with { ReleaseLeases = options.ReleaseLeases, Continued = true }, cancellationToken)
 			.ConfigureAwait(false);
 	}
@@ -134,4 +163,9 @@ internal sealed partial class KumoRunner(
 		Level = LogLevel.Warning,
 		Message = "Pipeline {Pipeline}: run {RunId} failed on records the current types cannot read; a new run starts. Fix the types and resume it by id to finish it.")]
 	private static partial void LogIncompatible(ILogger logger, string pipeline, Guid runId);
+
+	[LoggerMessage(
+		Level = LogLevel.Warning,
+		Message = "Pipeline {Pipeline}: run {RunId} cannot go on with the pipeline as it is now ({Reasons}); a new run starts. Bring the steps back and resume it by id to finish it.")]
+	private static partial void LogCannotContinue(ILogger logger, string pipeline, Guid runId, string reasons);
 }

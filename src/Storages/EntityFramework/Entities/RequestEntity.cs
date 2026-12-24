@@ -12,7 +12,9 @@ internal sealed class RequestEntity
 		string fingerprint,
 		int priority,
 		DateTimeOffset now,
-		EntryRef? parent)
+		EntryRef? parent,
+		int depth,
+		string pageType)
 	{
 		ArgumentException.ThrowIfNullOrWhiteSpace(site);
 		ArgumentNullException.ThrowIfNull(request);
@@ -27,6 +29,8 @@ internal sealed class RequestEntity
 		NextAttemptAt = now.UtcTicks;
 		ParentStage = parent?.Stage;
 		ParentSeq = parent?.Seq;
+		Depth = depth;
+		PageType = pageType;
 	}
 
 	private RequestEntity()
@@ -34,6 +38,7 @@ internal sealed class RequestEntity
 		Site = null!;
 		Request = null!;
 		Fingerprint = null!;
+		PageType = null!;
 	}
 
 	public long Id { get; private set; }
@@ -47,6 +52,12 @@ internal sealed class RequestEntity
 	public string Fingerprint { get; private set; }
 
 	public int Priority { get; private set; }
+
+	/// <summary>After the priority, deepest first; 0 in a first in, first out queue.</summary>
+	public int Depth { get; private set; }
+
+	/// <summary>Registry name, for counts by page type.</summary>
+	public string PageType { get; private set; }
 
 	public RequestStatus Status { get; private set; }
 
@@ -81,5 +92,6 @@ internal sealed class RequestEntity
 			Ticks.ToTime(NextAttemptAt),
 			Ticks.ToTime(LeasedUntil),
 			EntryRefs.From(ParentStage, ParentSeq),
-			LastError);
+			LastError,
+			Depth);
 }

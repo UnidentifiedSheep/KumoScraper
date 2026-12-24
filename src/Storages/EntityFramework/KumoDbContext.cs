@@ -33,8 +33,8 @@ public sealed class KumoDbContext(DbContextOptions<KumoDbContext> options) : DbC
 			request.HasOne<RunEntity>().WithMany().HasForeignKey(r => r.RunId).OnDelete(DeleteBehavior.Cascade);
 			request.HasIndex(r => new { r.RunId, r.Site, r.Fingerprint }).IsUnique();
 			// Matches the lease order, so leasing reads the index without sorting.
-			request.HasIndex(r => new { r.RunId, r.Site, r.Status, r.Priority, r.Id })
-				.IsDescending(false, false, false, true, false);
+			request.HasIndex(r => new { r.RunId, r.Site, r.Status, r.Priority, r.Depth, r.Id })
+				.IsDescending(false, false, false, true, true, false);
 		});
 
 		modelBuilder.Entity<StageItemEntity>(item =>

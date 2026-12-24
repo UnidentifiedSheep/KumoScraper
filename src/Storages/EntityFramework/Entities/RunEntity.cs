@@ -4,7 +4,7 @@ namespace Kumo.Storage.EntityFramework.Entities;
 
 internal sealed class RunEntity
 {
-	public RunEntity(string pipeline, DateTimeOffset startedAt)
+	public RunEntity(string pipeline, DateTimeOffset startedAt, string? definition)
 	{
 		ArgumentException.ThrowIfNullOrWhiteSpace(pipeline);
 
@@ -12,6 +12,7 @@ internal sealed class RunEntity
 		Pipeline = pipeline;
 		Status = RunStatus.Running;
 		StartedAt = startedAt.UtcTicks;
+		Definition = definition;
 	}
 
 	private RunEntity() => Pipeline = null!;
@@ -31,7 +32,9 @@ internal sealed class RunEntity
 
 	public bool Incompatible { get; private set; }
 
+	public string? Definition { get; private set; }
+
 	public static long? FinishedAtFor(RunStatus status, DateTimeOffset now) => status == RunStatus.Running ? null : now.UtcTicks;
 
-	public RunInfo ToInfo() => new(Id, Pipeline, Status, Ticks.ToTime(StartedAt), Ticks.ToTime(FinishedAt), Pinned, Incompatible);
+	public RunInfo ToInfo() => new(Id, Pipeline, Status, Ticks.ToTime(StartedAt), Ticks.ToTime(FinishedAt), Pinned, Incompatible, Definition);
 }

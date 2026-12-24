@@ -410,6 +410,7 @@ p.Site("shop", s =>
     s.ProxyRate = Rate.PerMinute(20);      // through one proxy to one host; a block then pauses only that proxy
     s.ProxyConcurrency = 4;                // through one proxy at once, to any host; workers beyond what proxies take are not started
     s.Workers = 4;                         // requests of this site in progress at once (not what a host sees)
+    s.QueueOrder = QueueOrder.ChildrenFirst;  // the default: a card's JSON and images right after the card; Fifo: as queued
     s.MaxRequestsOf<SearchPage>(2);        // a trial run: 2 listing pages and everything under them
     s.MaxRequests = 500;                   // and no more than 500 requests in all; the rest are dropped
     s.Timeout = TimeSpan.FromSeconds(30);
@@ -597,6 +598,7 @@ public sealed class PostgresProductSink(NpgsqlDataSource db) : ISink<Product>
 
 ```csharp
 await runner.ResumeAsync<ShopPipeline>();                      // the latest run, where it stopped
+await runner.RunOrResumeAsync<ShopPipeline>();                 // that, or a new run when it cannot go on
 await runner.ReprocessAsync(runId);                            // a step you added catches up on stored pages
 await runner.ReprocessAsync(runId, from: "products-v2");       // that step and everything after it, again
 var stats = await runner.GetStatsAsync(runId);
@@ -604,6 +606,13 @@ var stats = await runner.GetStatsAsync(runId);
 p.KeepLastRuns(10).KeepFor(TimeSpan.FromDays(30));            // cleaned in the background
 await runner.PinAsync(runId);                                  // never cleaned
 ```
+
+A run remembers its pipeline. Before a resume or a reprocess starts anything, Kumo compares: a step added since
+catches up on the journals, a removed one is left behind, but a step that now reads another journal, has another
+role or writes another type cannot go on from its stored position. It also reads the next and the last entry of
+each journal still to be read with your current types. If anything does not fit, `ResumeAsync` and
+`ReprocessAsync` throw `IncompatibleRunException` with the reasons and touch nothing; `RunOrResumeAsync` and
+`RunOnStart` log them, mark the old run incompatible and start a new one.
 
 ### Failures
 

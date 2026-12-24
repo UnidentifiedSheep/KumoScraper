@@ -120,10 +120,12 @@ public sealed class ProxyCheckTests
 		var lastCheck = _time.GetUtcNow();
 
 		provider.Report(A, Outcome(response: false, ResponseVerdictKind.Retry));
-		var next = await provider.GetProxyAsync(Get(), Token).AsTask().WaitAsync(TimeSpan.FromSeconds(10), Token);
+		var next = provider.GetProxyAsync(Get(), Token).AsTask();
+		await AdvanceUntilAsync(() => next.IsCompleted);
 
-		Assert.Equal(B, next);
-		Assert.Equal(lastCheck, _time.GetUtcNow());
+		// Without the hurry the next check of B would be two minutes after its last.
+		Assert.Equal(B, await next);
+		Assert.InRange(_time.GetUtcNow() - lastCheck, TimeSpan.Zero, TimeSpan.FromMinutes(1) + Step);
 		Assert.Equal(3, _checker.ChecksOf(B));
 	}
 

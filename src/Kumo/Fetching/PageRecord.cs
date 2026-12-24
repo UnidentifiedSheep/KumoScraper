@@ -3,6 +3,7 @@ namespace Kumo.Fetching;
 /// <summary>A journaled page; its body lives in the raw store.</summary>
 /// <param name="RawKey">Null: the page went straight to a direct sink and its body was not stored.</param>
 /// <param name="Proxy">Scheme, host and port of the proxy it came through; null when direct.</param>
+/// <param name="Depth">Of the request that brought it; its children are queued one deeper.</param>
 public sealed record PageRecord(
 	string Url,
 	int StatusCode,
@@ -10,4 +11,5 @@ public sealed record PageRecord(
 	DateTimeOffset FetchedAt,
 	string? RawKey,
 	byte[] Request,
-	string? Proxy = null);
+	string? Proxy = null,
+	int? Depth = null);

@@ -2,7 +2,10 @@ namespace Kumo.Abstractions.Storage;
 
 public interface IKumoStore
 {
-	Task<RunInfo> CreateRunAsync(string pipeline, CancellationToken cancellationToken);
+	Task<RunInfo> CreateRunAsync(string pipeline, CancellationToken cancellationToken) => CreateRunAsync(pipeline, null, cancellationToken);
+
+	/// <param name="definition">See <see cref="RunInfo.Definition"/>.</param>
+	Task<RunInfo> CreateRunAsync(string pipeline, string? definition, CancellationToken cancellationToken);
 
 	Task<RunInfo?> GetRunAsync(Guid runId, CancellationToken cancellationToken);
 

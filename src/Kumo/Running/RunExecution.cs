@@ -24,10 +24,12 @@ internal sealed partial class RunExecution
 	private readonly List<Task> _loops = [];
 	private readonly RequestLimits _limits;
 	private readonly RunStatistics _statistics;
+	private readonly IReadOnlyDictionary<string, SiteOptions> _sites;
 
 	public RunExecution(RunServices services, RunStatistics statistics, PipelinePlan plan, RunInfo run, RunMode mode)
 	{
 		_statistics = statistics;
+		_sites = plan.Sites.ToDictionary(s => s.Name, StringComparer.Ordinal);
 		_limits = new RequestLimits(services.Store, plan.Sites, services.Logging.CreateLogger<RequestLimits>());
 		_services = services;
 		_plan = plan;
@@ -242,7 +244,8 @@ internal sealed partial class RunExecution
 			_failures,
 			partition,
 			_plan.Name,
-			_limits);
+			_limits,
+			_sites);
 
 	private async Task EnqueueStartAsync(CancellationToken cancellationToken)
 	{

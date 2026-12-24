@@ -87,6 +87,9 @@ namespace Kumo.Storage.Sqlite.Migrations
                     b.Property<int>("Blocks")
                         .HasColumnType("INTEGER");
 
+                    b.Property<int>("Depth")
+                        .HasColumnType("INTEGER");
+
                     b.Property<int>("Errors")
                         .HasColumnType("INTEGER");
 
@@ -102,6 +105,10 @@ namespace Kumo.Storage.Sqlite.Migrations
 
                     b.Property<long>("NextAttemptAt")
                         .HasColumnType("INTEGER");
+
+                    b.Property<string>("PageType")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
 
                     b.Property<long?>("ParentSeq")
                         .HasColumnType("INTEGER");
@@ -131,8 +138,8 @@ namespace Kumo.Storage.Sqlite.Migrations
                     b.HasIndex("RunId", "Site", "Fingerprint")
                         .IsUnique();
 
-                    b.HasIndex("RunId", "Site", "Status", "Priority", "Id")
-                        .IsDescending(false, false, false, true, false);
+                    b.HasIndex("RunId", "Site", "Status", "Priority", "Depth", "Id")
+                        .IsDescending(false, false, false, true, true, false);
 
                     b.ToTable("Requests");
                 });
@@ -154,6 +161,9 @@ namespace Kumo.Storage.Sqlite.Migrations
                 {
                     b.Property<Guid>("Id")
                         .ValueGeneratedOnAdd()
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Definition")
                         .HasColumnType("TEXT");
 
                     b.Property<long?>("FinishedAt")

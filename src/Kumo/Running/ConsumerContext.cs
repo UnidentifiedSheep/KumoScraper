@@ -18,4 +18,5 @@ internal sealed record ConsumerContext(
 	FailurePolicy Failures,
 	Partition Partition,
 	string Pipeline,
-	RequestLimits Limits);
+	RequestLimits Limits,
+	IReadOnlyDictionary<string, SiteOptions> Sites);

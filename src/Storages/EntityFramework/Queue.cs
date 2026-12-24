@@ -13,8 +13,8 @@ internal static class Queue
 	public static Task EnqueueAsync(KumoDbContext context, RequestEntity request, CancellationToken cancellationToken)
 		=> context.Database.ExecuteSqlAsync(
 			$"""
-			INSERT INTO "Requests" ("RunId", "Site", "Request", "Fingerprint", "Priority", "Status", "Attempts", "Blocks", "Errors", "NextAttemptAt", "ParentStage", "ParentSeq")
-			VALUES ({request.RunId}, {request.Site}, {request.Request}, {request.Fingerprint}, {request.Priority}, {(int)request.Status},
+			INSERT INTO "Requests" ("RunId", "Site", "Request", "Fingerprint", "Priority", "Depth", "PageType", "Status", "Attempts", "Blocks", "Errors", "NextAttemptAt", "ParentStage", "ParentSeq")
+			VALUES ({request.RunId}, {request.Site}, {request.Request}, {request.Fingerprint}, {request.Priority}, {request.Depth}, {request.PageType}, {(int)request.Status},
 				{request.Attempts}, {request.Blocks}, {request.Errors}, {request.NextAttemptAt}, {request.ParentStage}, {request.ParentSeq})
 			ON CONFLICT ("RunId", "Site", "Fingerprint") DO NOTHING
 			""",
@@ -48,7 +48,7 @@ internal static class Queue
 					WHERE "Id" IN (
 						SELECT "Id" FROM "Requests"
 						WHERE "RunId" = {runId} AND "Site" = {site} AND "Status" = {Pending} AND "NextAttemptAt" <= {now}
-						ORDER BY "Priority" DESC, "Id"
+						ORDER BY "Priority" DESC, "Depth" DESC, "Id"
 						LIMIT {max})
 					RETURNING *
 					""")
@@ -59,7 +59,7 @@ internal static class Queue
 			await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
 
 			// RETURNING does not keep the order of the subquery.
-			return [.. leased.OrderByDescending(r => r.Priority).ThenBy(r => r.Id)];
+			return [.. leased.OrderByDescending(r => r.Priority).ThenByDescending(r => r.Depth).ThenBy(r => r.Id)];
 		}
 	}
 

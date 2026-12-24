@@ -170,7 +170,11 @@ internal sealed partial class ProxyHealth : IAsyncDisposable
 	{
 		Task hurry;
 		lock (_lock)
+		{
 			hurry = _hurry.Task;
+			if (_starvingSince is not null && delay > _options.Recheck)
+				delay = _options.Recheck;
+		}
 
 		using var wake = CancellationTokenSource.CreateLinkedTokenSource(_stop.Token);
 		var sleeping = Task.Delay(delay, _time, wake.Token);

@@ -138,29 +138,54 @@ public sealed class RunHousekeepingTests
 	}
 
 	[Fact]
-	public async Task Unreadable_record_stops_the_run_without_moving_past_it()
+	public async Task A_resume_is_refused_before_it_starts_when_a_step_cannot_read_what_it_would_read_next()
 	{
 		var sink = new TitleSink();
 		await using var provider = await BuildAsync(p => p.Site(Site, s => s.PollInterval = Poll)
 			.Select("titles", (TitlePage page) => new Title(page.Title))
 			.SaveTo(sink));
 		var store = provider.GetRequiredService<IKumoStore>();
-		var types = provider.GetRequiredService<TypeRegistry>();
 		var run = await store.CreateRunAsync("test", Token);
-		var transaction = await store.BeginAsync(run.Id, Token);
-		await using (transaction)
-		{
-			// Written before Value became a string.
-			await transaction.AppendAsync("titles", [new NewJournalEntry(types.NameOf(typeof(Title)), Encoding.UTF8.GetBytes("""{"value":5}"""))], Token);
-			await transaction.CommitAsync(Token);
-		}
+		await AppendTitlesAsync(provider, run.Id, """{"value":5}""");
+
+		var error = await Assert.ThrowsAsync<IncompatibleRunException>(() => provider.GetRequiredService<IKumoRunner>().ResumeAsync(run.Id, cancellationToken: Token));
+
+		Assert.Contains("step 'TitleSink' cannot read entry 1 of titles", Assert.Single(error.Reasons), StringComparison.Ordinal);
+		Assert.Equal(RunStatus.Running, (await store.GetRunAsync(run.Id, Token))!.Status);
+		Assert.Empty(await store.GetOffsetsAsync(run.Id, nameof(TitleSink), Token));
+		Assert.Empty(sink.Items);
+	}
+
+	[Fact]
+	public async Task Unreadable_record_in_the_middle_stops_the_run_without_moving_past_it()
+	{
+		var sink = new TitleSink();
+		await using var provider = await BuildAsync(p => p.Site(Site, s => s.PollInterval = Poll)
+			.Select("titles", (TitlePage page) => new Title(page.Title))
+			.SaveTo(sink, o => o.Batch(1)));
+		var store = provider.GetRequiredService<IKumoStore>();
+		var run = await store.CreateRunAsync("test", Token);
+
+		// Only the first entry to read and the last are probed; one written before Value became a string sits between.
+		await AppendTitlesAsync(provider, run.Id, """{"value":"a"}""", """{"value":5}""", """{"value":"c"}""");
 
 		await Assert.ThrowsAsync<JournalFormatException>(() => provider.GetRequiredService<IKumoRunner>().ResumeAsync(run.Id, cancellationToken: Token));
 
 		var failed = await store.GetRunAsync(run.Id, Token);
 		Assert.Equal((RunStatus.Failed, true), (failed!.Status, failed.Incompatible));
-		Assert.Equal(0, (await store.GetOffsetsAsync(run.Id, nameof(TitleSink), Token))[0]);
-		Assert.Empty(sink.Items);
+		Assert.Equal(1, (await store.GetOffsetsAsync(run.Id, nameof(TitleSink), Token))[0]);
+		Assert.Equal([new Title("a")], sink.Items);
+	}
+
+	private static async Task AppendTitlesAsync(ServiceProvider provider, Guid runId, params string[] payloads)
+	{
+		var types = provider.GetRequiredService<TypeRegistry>();
+		var transaction = await provider.GetRequiredService<IKumoStore>().BeginAsync(runId, Token);
+		await using (transaction)
+		{
+			await transaction.AppendAsync("titles", [.. payloads.Select(p => new NewJournalEntry(types.NameOf(typeof(Title)), Encoding.UTF8.GetBytes(p)))], Token);
+			await transaction.CommitAsync(Token);
+		}
 	}
 
 	private static PipelineStage<Title> Titles(PipelineBuilder pipeline, ISink<Title> sink, string title)
